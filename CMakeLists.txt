@@ -60,6 +60,12 @@ if (DEFINED Ymir_VERSION_BUILD AND NOT Ymir_VERSION_BUILD STREQUAL "")
     set(Ymir_VERSION "${Ymir_VERSION}+${Ymir_VERSION_BUILD}")
 endif ()
 
+# Titan's own version (the release workflow passes -DTitan_VERSION=<series>.<run>).
+# Ymir_VERSION stays the version of Ymir that Titan is based on.
+set(Titan_VERSION "${Ymir_VERSION}" CACHE STRING "Titan version")
+set(Titan_COMMIT "" CACHE STRING "Commit Titan was built from")
+message(STATUS "Titan ${Titan_VERSION}, based on Ymir ${Ymir_VERSION}")
+
 ## Feature flags -- selectively enable in-development features
 ## Template:
 ## option(Ymir_FF_[NAME] "[description]" [default-state])

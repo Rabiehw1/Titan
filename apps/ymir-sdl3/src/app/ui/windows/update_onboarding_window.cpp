@@ -33,16 +33,16 @@ void UpdateOnboardingWindow::DrawContents() {
     const YmirImGuiData *imguiData = GetYmirImGuiData();
     ImGui::PushTextWrapPos(450.0f * imguiData->displayScale);
 
-    ImGui::TextUnformatted("Ymir can check for new versions automatically on startup.");
+    ImGui::TextUnformatted("Titan can check for new versions automatically on startup.");
     ImGui::TextUnformatted("This requires an Internet connection and will reach github.com to check for new versions.");
     ImGui::TextUnformatted("Please make your choices below:");
     ImGui::Checkbox("Check for updates on startup", &m_checkForUpdates);
     widgets::ExplanationTooltip(
-        "Ymir will check for updates whenever it is launched, and notify you if a new version is available.\n"
-        "Upon accepting, Ymir will immediately check for updates if this option is enabled.");
+        "Titan will check for updates whenever it is launched, and notify you if a new version is available.\n"
+        "Upon accepting, Titan will immediately check for updates if this option is enabled.");
     ImGui::Checkbox("Update to nightly builds", &m_includeNightlyBuilds);
     widgets::ExplanationTooltip(
-        "Whenever Ymir checks for updates, it will also consider nightly builds.\n"
+        "Whenever Titan checks for updates, it will also consider nightly builds.\n"
         "Nightly builds include the latest features and bug fixes, but are work-in-progress and may contain bugs");
 
     ImGui::NewLine();

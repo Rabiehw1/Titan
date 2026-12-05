@@ -86,11 +86,11 @@ void RegisterExceptionHandler(bool allExceptions) {
         auto out = std::back_inserter(buf);
 
         if (isFatal) {
-            fmt::format_to(out, "Ymir encountered a fatal error.\n\n");
+            fmt::format_to(out, "Titan encountered a fatal error.\n\n");
         } else {
-            fmt::format_to(out, "Ymir encountered an exception.\n\n");
+            fmt::format_to(out, "Titan encountered an exception.\n\n");
         }
-        fmt::format_to(out, "Ymir version " Ymir_VERSION "\n\n");
+        fmt::format_to(out, "Titan version " Titan_VERSION " (Ymir " Ymir_VERSION ")\n\n");
 
         DWORD threadId = GetCurrentThreadId();
         PWSTR threadDesc = nullptr;
@@ -180,8 +180,8 @@ void RegisterExceptionHandler(bool allExceptions) {
         fmt::memory_buffer buf{};
         auto out = std::back_inserter(buf);
 
-        fmt::format_to(out, "Ymir encountered a fatal error.\n\n");
-        fmt::format_to(out, "Ymir version " Ymir_VERSION "\n\n");
+        fmt::format_to(out, "Titan encountered a fatal error.\n\n");
+        fmt::format_to(out, "Titan version " Titan_VERSION " (Ymir " Ymir_VERSION ")\n\n");
         fmt::format_to(out, "signo=0x{:X} code=0x{:X} address=0x{:X}\n", info->si_signo, info->si_code, addr);
 
         // TODO: signal-specific info

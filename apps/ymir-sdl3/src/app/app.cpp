@@ -76,6 +76,7 @@
 // emulator thread. Video and audio callbacks use minimal synchronization.
 
 #include "app.hpp"
+#include "session.hpp"
 
 #include "actions.hpp"
 
@@ -146,7 +147,8 @@ template <typename... TArgs>
 static void ShowStartupFailure(fmt::format_string<TArgs...> fmt, TArgs &&...args) {
     std::string message = fmt::format(fmt, static_cast<TArgs &&>(args)...);
     devlog::error<grp::base>("{}", message);
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Ymir startup error", message.c_str(), nullptr);
+    session::Fail("failed", message);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Titan startup error", message.c_str(), nullptr);
 }
 
 App::App()
@@ -202,7 +204,7 @@ App::~App() {
 }
 
 int App::Run(const CommandLineOptions &options) {
-    devlog::info<grp::base>("{} {}", Ymir_APP_NAME, ymir::version::string);
+    devlog::info<grp::base>("Titan {} (based on Ymir {})", Titan_VERSION, ymir::version::string);
 
     // Use UTF-8 locale by default on all C runtime functions
     // TODO: adjust this to the user's preferred locale (with ".UTF8" suffix) when i18n is implemented
@@ -391,7 +393,7 @@ int App::Run(const CommandLineOptions &options) {
             auto portablePath = Profile::GetPortableProfilePath();
 
             std::string message = fmt::format("No existing profile found.\n"
-                                              "Looks like this is the first time you're launching Ymir.\n"
+                                              "Looks like this is the first time you're launching Titan.\n"
                                               "Choose where to place settings and data:\n"
                                               "\n"
                                               "Installed: User's home directory - {}\n"
@@ -413,7 +415,7 @@ int App::Run(const CommandLineOptions &options) {
 
             SDL_MessageBoxData messageboxdata = {.flags = SDL_MESSAGEBOX_INFORMATION,
                                                  .window = nullptr,
-                                                 .title = "Ymir first time run - profile mode selection",
+                                                 .title = "Titan first time run - profile mode selection",
                                                  .message = message.c_str(),
                                                  .numbuttons = std::size(buttons),
                                                  .buttons = &buttons[0],
@@ -774,7 +776,7 @@ void App::RunEmulator() {
         }
 
         // Assume the following calls succeed
-        SDL_SetStringProperty(windowProps, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Ymir " Ymir_VERSION);
+        SDL_SetStringProperty(windowProps, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Titan " Titan_VERSION);
         SDL_SetBooleanProperty(windowProps, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
         SDL_SetBooleanProperty(windowProps, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
         SDL_SetNumberProperty(windowProps, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, windowWidth);
@@ -2048,7 +2050,7 @@ void App::RunEmulator() {
         {
             fmt::memory_buffer buf{};
             auto bufWriter = std::back_inserter(buf);
-            fmt::format_to(bufWriter, "Ymir " Ymir_VERSION);
+            fmt::format_to(bufWriter, "Titan " Titan_VERSION);
 
             if (settings.gui.showGameNameOnTitleBar) {
                 fmt::format_to(bufWriter, " - ");

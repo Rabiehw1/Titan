@@ -1,4 +1,5 @@
 #include "app/app.hpp"
+#include "app/session.hpp"
 
 #include <util/os_exception_handler.hpp>
 #include <ymir/util/thread_name.hpp>
@@ -10,6 +11,8 @@
     #include <objc/message.h>
 #endif
 
+#include <cstdlib>
+#include <filesystem>
 #include <memory>
 
 int main(int argc, char **argv) {
@@ -20,9 +23,10 @@ int main(int argc, char **argv) {
 
     bool showHelp = false;
     bool enableAllExceptions = false;
+    std::string logsPath;
 
     app::CommandLineOptions progOpts{};
-    cxxopts::Options options("Ymir", "Ymir - Sega Saturn emulator");
+    cxxopts::Options options("Titan", "Titan - Sega Saturn emulator, based on Ymir");
     options.add_options()("d,disc", "Path to Saturn disc image (.ccd, .chd, .cue, .iso, .mds)",
                           cxxopts::value(progOpts.gameDiscPath));
     options.add_options()("p,profile", "Path to profile directory", cxxopts::value(progOpts.profilePath));
@@ -36,6 +40,10 @@ int main(int argc, char **argv) {
                           cxxopts::value(progOpts.startFastForward)->default_value("false"));
     options.add_options()("D,debug", "Start with debug tracing enabled",
                           cxxopts::value(progOpts.enableDebugTracing)->default_value("false"));
+    options.add_options()("logs-path",
+                          "Folder for titan.log and last-session.json (default: $TITAN_LOGS, or <profile>/logs "
+                          "when --profile is given)",
+                          cxxopts::value(logsPath));
     options.add_options()("E,exceptions", "Capture all unhandled exceptions",
                           cxxopts::value(enableAllExceptions)->default_value("false"));
     options.parse_positional({"disc"});
@@ -53,22 +61,43 @@ int main(int argc, char **argv) {
 
         util::RegisterExceptionHandler(enableAllExceptions);
 
+        // Session files for launchers (README.md, "Launching, logs and releases").
+        std::filesystem::path logsDir = std::filesystem::path{std::u8string{logsPath.begin(), logsPath.end()}};
+        if (logsDir.empty()) {
+            if (const char *env = std::getenv("TITAN_LOGS"); env != nullptr && *env != '\0') {
+                const std::string s = env;
+                logsDir = std::filesystem::path{std::u8string{s.begin(), s.end()}};
+            } else if (!progOpts.profilePath.empty()) {
+                logsDir = progOpts.profilePath / "logs";
+            }
+        }
+        app::session::Start(logsDir);
+
         auto app = std::make_unique<app::App>();
-        return app->Run(progOpts);
+        const int result = app->Run(progOpts);
+        if (result == 0) {
+            app::session::Finish();
+        } else {
+            app::session::Fail("failed", fmt::format("exited with code {}", result));
+        }
+        return result;
 #if !Ymir_LOCAL_BUILD
     } catch (const cxxopts::exceptions::exception &e) {
         std::string msg = fmt::format("Failed to parse arguments: {}", e.what());
         fmt::println("{}", msg);
+        app::session::Fail("failed", msg);
         util::ShowFatalErrorDialog(msg.c_str());
         return -1;
     } catch (const std::system_error &e) {
         std::string msg = fmt::format("System error: {}", e.what());
         fmt::println("{}", msg);
+        app::session::Fail("crashed", msg);
         util::ShowFatalErrorDialog(msg.c_str());
         return e.code().value();
     } catch (const std::exception &e) {
         std::string msg = fmt::format("Unhandled exception: {}", e.what());
         fmt::println("{}", msg);
+        app::session::Fail("crashed", msg);
         util::ShowFatalErrorDialog(msg.c_str());
         return -1;
     #if defined(__APPLE__)
@@ -84,6 +113,7 @@ int main(int argc, char **argv) {
     } catch (...) {
         std::string msg = "Unspecified exception";
         fmt::println("{}", msg);
+        app::session::Fail("crashed", msg);
         util::ShowFatalErrorDialog(msg.c_str());
         return -1;
     }

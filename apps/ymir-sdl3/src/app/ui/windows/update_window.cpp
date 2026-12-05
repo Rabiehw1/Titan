@@ -27,7 +27,7 @@ void UpdateWindow::PrepareWindow() {
 }
 
 void UpdateWindow::DrawContents() {
-    ImGui::TextUnformatted("A new version of Ymir is available.");
+    ImGui::TextUnformatted("A new version of Titan is available.");
     ImGui::TextUnformatted("Current version: " Ymir_VERSION);
     ImGui::TextUnformatted("New version: ");
     ImGui::SameLine(0, 0);

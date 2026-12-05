@@ -55,7 +55,7 @@ void GeneralSettingsView::Display() {
 
     MakeDirty(ImGui::Checkbox("Remember last loaded disc image", &settings.rememberLastLoadedDisc));
     widgets::ExplanationTooltip(
-        "When enabled, Ymir will automatically load the most recently loaded game disc on startup.");
+        "When enabled, Titan will automatically load the most recently loaded game disc on startup.");
 
     // -----------------------------------------------------------------------------------------------------------------
 
@@ -127,10 +127,10 @@ void GeneralSettingsView::Display() {
     widgets::ExplanationTooltip("The emulator will unpause when a game disc is loaded.");
 
     MakeDirty(ImGui::Checkbox("Start paused upon launch", &settings.startPaused));
-    widgets::ExplanationTooltip("Ymir will launch with emulation paused when starting up.");
+    widgets::ExplanationTooltip("Titan will launch with emulation paused when starting up.");
 
     MakeDirty(ImGui::Checkbox("Enable Discord Rich Presence", &settings.enableDiscordPresence));
-    widgets::ExplanationTooltip("Displays the current game on your Discord profile while Ymir is running.");
+    widgets::ExplanationTooltip("Displays the current game on your Discord profile while Titan is running.");
 
     // -----------------------------------------------------------------------------------------------------------------
 
@@ -142,7 +142,7 @@ void GeneralSettingsView::Display() {
     MakeDirty(ImGui::Checkbox("Check for updates on startup", &settings.checkForUpdates));
 #endif
     MakeDirty(ImGui::Checkbox("Update to nightly builds", &settings.includeNightlyBuilds));
-    widgets::ExplanationTooltip("When enabled, Ymir will also notify you when new nightly builds are available.");
+    widgets::ExplanationTooltip("When enabled, Titan will also notify you when new nightly builds are available.");
     if (ImGui::Button("Check now")) {
         m_context.EnqueueEvent(events::gui::CheckForUpdates());
     }

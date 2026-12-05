@@ -178,7 +178,7 @@ void VideoSettingsView::Display() {
         "The numbers in [brackets] indicate the display's virtual position in multi-monitor systems. [0x0] is your "
         "primary display.\n"
         "\n"
-        "The \"Current display\" option causes Ymir to go full screen on the display where the window is located at.");
+        "The \"Current display\" option causes Titan to go full screen on the display where the window is located at.");
 
     if (ImGui::BeginCombo("Full screen resolution",
                           settings.borderlessFullScreen ? "Borderless full screen"

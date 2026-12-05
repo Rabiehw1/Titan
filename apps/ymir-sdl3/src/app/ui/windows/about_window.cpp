@@ -281,10 +281,10 @@ void AboutWindow::DrawAboutTab() {
                                  m_context.images.ymirLogo.size.y * imguiData->displayScale));
 
     ImGui::PushFont(imguiData->fonts.display, imguiData->fontSizes.display);
-    ImGui::TextUnformatted("Ymir");
+    ImGui::TextUnformatted("Titan");
     ImGui::PopFont();
     ImGui::PushFont(imguiData->fonts.sansSerif.bold, imguiData->fontSizes.xlarge);
-    ImGui::TextUnformatted("Version " Ymir_VERSION);
+    ImGui::TextUnformatted("Version " Titan_VERSION);
     ImGui::PopFont();
 #if Ymir_DEV_BUILD
     ImGui::PushFont(imguiData->fonts.sansSerif.regular, imguiData->fontSizes.large);
@@ -293,11 +293,11 @@ void AboutWindow::DrawAboutTab() {
 #endif
 
     ImGui::PushFont(imguiData->fonts.sansSerif.regular, imguiData->fontSizes.large);
-    ImGui::TextUnformatted("A Sega Saturn emulator");
+    ImGui::TextUnformatted("A Sega Saturn emulator, based on Ymir " Ymir_VERSION);
     ImGui::PopFont();
 
     if (ImGui::Button("Copy version")) {
-        SDL_SetClipboardText(Ymir_VERSION);
+        SDL_SetClipboardText(Titan_VERSION);
     }
 
     ImGui::NewLine();
@@ -344,6 +344,10 @@ void AboutWindow::DrawAboutTab() {
     ImGui::TextLinkOpenURL("GPLv3", "https://www.gnu.org/licenses/gpl-3.0.en.html");
 
     ImGui::TextUnformatted("The source code can be found at ");
+    ImGui::SameLine(0, 0);
+    ImGui::TextLinkOpenURL("https://github.com/Rabiehw1/Titan");
+
+    ImGui::TextUnformatted("Titan is a fork of Ymir by StrikerX3 and the Ymir contributors: ");
     ImGui::SameLine(0, 0);
     ImGui::TextLinkOpenURL("https://github.com/ymir-emu/Ymir");
 

@@ -45,11 +45,11 @@ void MIDIService::Initialize(std::function<void()> onComplete) {
 }
 
 std::string MIDIService::GetMidiVirtualInputPortName() const {
-    return "Ymir Virtual MIDI Input";
+    return "Titan Virtual MIDI Input";
 }
 
 std::string MIDIService::GetMidiVirtualOutputPortName() const {
-    return "Ymir Virtual MIDI Output";
+    return "Titan Virtual MIDI Output";
 }
 
 using MidiPortType = Settings::Audio::MidiPort::Type;
@@ -165,8 +165,8 @@ void MIDIService::DoInit(std::function<void()> onComplete) {
     {
         util::StdErrSuppressor suppressor{};
 
-        auto input = util::WrapRtMidi(makeRtMidi.operator()<RtMidiIn>("Ymir MIDI input client"));
-        auto output = util::WrapRtMidi(makeRtMidi.operator()<RtMidiOut>("Ymir MIDI output client"));
+        auto input = util::WrapRtMidi(makeRtMidi.operator()<RtMidiIn>("Titan MIDI input client"));
+        auto output = util::WrapRtMidi(makeRtMidi.operator()<RtMidiOut>("Titan MIDI output client"));
         input->ignoreTypes(false, false, false);
         input->setCallback(m_inputCallback, m_inputCallbackUserData);
         const std::string api = input->getApiName(input->getCurrentApi());

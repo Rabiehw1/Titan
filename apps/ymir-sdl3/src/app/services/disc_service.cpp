@@ -6,6 +6,7 @@
 
 #include <app/imgui_data.hpp>
 #include <app/profile.hpp>
+#include <app/session.hpp>
 #include <app/settings.hpp>
 #include <app/shared_context.hpp>
 
@@ -82,11 +83,11 @@ bool DiscService::LoadDiscImage(std::filesystem::path path, bool showErrorModal)
                 ImGui::PushFont(imguiData->fonts.sansSerif.bold, imguiData->fontSizes.medium);
                 ImGui::TextColored(imguiData->colors.notice, "Flatpak restricts access to the filesystem by default.");
                 ImGui::TextColored(imguiData->colors.notice,
-                                   "You must manually grant Ymir permission to access the directory.");
+                                   "You must manually grant Titan permission to access the directory.");
                 ImGui::PopFont();
                 ImGui::TextUnformatted(
                     "You can ignore this error if you already granted permission to read the files.\n"
-                    "In this case, the image is probably invalid or unsupported by Ymir.");
+                    "In this case, the image is probably invalid or unsupported by Titan.");
                 ImGui::NewLine();
                 ImGui::TextUnformatted("Learn more about Flatpak's sandbox system:");
                 ImGui::Bullet();
@@ -154,6 +155,7 @@ bool DiscService::LoadDiscImage(std::filesystem::path path, bool showErrorModal)
     // Update currently loaded disc path
     m_context.state.loadedDiscImagePath = path;
     m_context.state.loadedDiscDrivePath.clear();
+    session::SetGame(path);
 
     // Add to recent games list
     if (auto it = std::find(m_context.state.recentDiscs.begin(), m_context.state.recentDiscs.end(), path);

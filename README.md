@@ -1,3 +1,38 @@
+# Titan
+
+Titan is a Sega Saturn emulator for [Arcadia](https://github.com/Rabiehw1/Arcadia). It is a fork of [Ymir](https://github.com/ymir-emu/Ymir) by StrikerX3 and the Ymir contributors, and like Ymir it is licensed under the GPLv3 (see [LICENSE](LICENSE)). Titan sits beside Coppermine (Xbox) and Holly (Dreamcast) in Arcadia, and its name follows theirs: Sega's Saturn-based arcade board was the ST-V, "Sega Titan Video".
+
+Titan keeps Ymir's emulator and adds what Arcadia needs:
+
+- the program is `titan.exe`, with its own settings file (`Titan.toml`) and user profile folder (`%APPDATA%\titan\titan`);
+- session files for launchers (below);
+- a Windows release on every push to `main`, built with the static C runtime, so no Visual C++ Redistributable is needed;
+- no update checks of its own, since Arcadia installs Titan's updates.
+
+Titan needs a Saturn IPL (BIOS) ROM for now, as Ymir does. A clean-room replacement is planned, so Titan can boot games without one.
+
+## Launching, logs and releases
+
+Arcadia starts Titan as:
+
+```
+titan.exe --profile <data folder> --logs-path <logs folder> --disc <disc image>
+```
+
+- `--profile` (`-p`) is Ymir's profile folder: `Titan.toml`, `roms\ipl`, `backup`, `savestates` and so on.
+- `--logs-path` picks the folder for `titan.log` and `last-session.json`. Without it, Titan uses `$TITAN_LOGS`, or `<profile>\logs` when `--profile` is given; otherwise it writes no session files.
+- `titan.log` collects Titan's output. `last-session.json` records the version, commit, start and end times, the game and whether the run `exited`, `failed` or `crashed`, with a short detail. The previous run's files are kept as `titan.prev.log` and `last-session.prev.json`.
+
+Every push to `main` is tagged `v<series>.<run>` (series in `.github/release-series`) and published with:
+
+- `titan-<version>-windows-x86_64.zip`, with `titan.exe` at the top, plus a copy named `titan-windows-x86_64.zip`;
+- `manifest.json`: schema 1, with `name`, `console` (`saturn`), `version`, `tag`, `commit` and, under `assets.windows-x86_64`, the zip's name, URL, size and SHA-256;
+- `SHA256SUMS` for every file.
+
+Ymir's own README follows.
+
+---
+
 # Ymir
 
 [![Stable release](https://github.com/ymir-emu/Ymir/actions/workflows/stable-release.yaml/badge.svg)](https://github.com/ymir-emu/Ymir/actions/workflows/stable-release.yaml) [![Nightly release](https://github.com/ymir-emu/Ymir/actions/workflows/nightly-release.yaml/badge.svg)](https://github.com/ymir-emu/Ymir/actions/workflows/nightly-release.yaml) <a href="https://discord.gg/NN3A7n5dzn">![Discord Shield](https://discord.com/api/guilds/1368676375627694341/widget.png?style=shield)</a> <a href="https://patreon.com/StrikerX3">![Patreon Shield](https://img.shields.io/badge/Patreon-F96854?style=flat&logo=patreon&logoColor=white)</a>

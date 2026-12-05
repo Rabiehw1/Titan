@@ -89,7 +89,7 @@ void InputSettingsView::Display() {
         "\n"
         "While any mouse is captured, the system cursor will be completely disabled. You can press ESC to release all "
         "mice and regain control of the system cursor.\n"
-        "The system cursor is reenabled if Ymir loses focus or a window is opened by other means, such as opening the "
+        "The system cursor is reenabled if Titan loses focus or a window is opened by other means, such as opening the "
         "Settings window with the shortcut or triggering a debugger breakpoint.");
 
     MakeDirty(ImGui::Checkbox("Lock mouse cursor to window", &settings.mouse.lockToDisplay));

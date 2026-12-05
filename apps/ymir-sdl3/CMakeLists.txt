@@ -16,6 +16,8 @@ add_executable(ymir-sdl3
     src/app/rewind_buffer.hpp
     src/app/rom_manager.cpp
     src/app/rom_manager.hpp
+    src/app/session.cpp
+    src/app/session.hpp
     src/app/settings.cpp
     src/app/settings.hpp
     src/app/settings_defaults.hpp
@@ -643,8 +645,12 @@ endif()
 ## Define additional macros
 target_compile_definitions(ymir-sdl3 PUBLIC Ymir_ENABLE_IMGUI_DEMO=$<BOOL:${Ymir_ENABLE_IMGUI_DEMO}>)
 target_compile_definitions(ymir-sdl3 PUBLIC Ymir_ENABLE_UPDATE_CHECKS=$<BOOL:${Ymir_ENABLE_UPDATE_CHECKS}>)
-target_compile_definitions(ymir-sdl3 PUBLIC Ymir_ORGANIZATION_NAME="StrikerX3")
-target_compile_definitions(ymir-sdl3 PUBLIC Ymir_APP_NAME="${PROJECT_NAME}")
+# Titan: its own user profile folder (%APPDATA%\titan\titan), executable name and version.
+target_compile_definitions(ymir-sdl3 PUBLIC Ymir_ORGANIZATION_NAME="titan")
+target_compile_definitions(ymir-sdl3 PUBLIC Ymir_APP_NAME="titan")
+target_compile_definitions(ymir-sdl3 PUBLIC Titan_VERSION="${Titan_VERSION}")
+target_compile_definitions(ymir-sdl3 PUBLIC Titan_COMMIT="${Titan_COMMIT}")
+set_target_properties(ymir-sdl3 PROPERTIES OUTPUT_NAME titan)
 if (Ymir_FF_ENABLE_UNIMPL_GFX_BACKENDS)
     target_compile_definitions(ymir-sdl3 PUBLIC YMIR_ENABLE_UNIMPL_GFX_BACKENDS)
 endif ()

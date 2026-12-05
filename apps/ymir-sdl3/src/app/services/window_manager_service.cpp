@@ -163,18 +163,18 @@ void WindowManagerService::OpenWelcomeModal(bool scanIPLROMs) {
 
         ImGui::PushFont(imguiData->fonts.display,
                         imguiData->fontSizes.display); // Fallback if Display size is not separate in ImFont
-        ImGui::TextUnformatted("Ymir");
+        ImGui::TextUnformatted("Titan");
         ImGui::PopFont();
         ImGui::PushFont(imguiData->fonts.sansSerif.regular, imguiData->fontSizes.large);
-        ImGui::TextUnformatted("Welcome to Ymir!");
+        ImGui::TextUnformatted("Welcome to Titan!");
         ImGui::PopFont();
         ImGui::NewLine();
         ImGui::PushFont(imguiData->fonts.sansSerif.bold, imguiData->fontSizes.medium);
-        ImGui::TextColored(imguiData->colors.notice, "Ymir requires a valid IPL (BIOS) ROM to work.");
+        ImGui::TextColored(imguiData->colors.notice, "Titan requires a valid IPL (BIOS) ROM to work.");
         ImGui::PopFont();
 
         ImGui::NewLine();
-        ImGui::TextUnformatted("Ymir will automatically load IPL ROMs placed in ");
+        ImGui::TextUnformatted("Titan will automatically load IPL ROMs placed in ");
         ImGui::SameLine(0, 0);
         auto romPath = m_context.profile.GetPath(ProfilePath::IPLROMImages);
         if (ImGui::TextLink(fmt::format("{}", romPath).c_str())) {
@@ -196,7 +196,7 @@ void WindowManagerService::OpenWelcomeModal(bool scanIPLROMs) {
 
         if (!activeScanning) {
             ImGui::NewLine();
-            ImGui::TextUnformatted("Ymir is not currently scanning for IPL ROMs.");
+            ImGui::TextUnformatted("Titan is not currently scanning for IPL ROMs.");
             ImGui::TextUnformatted("If you would like to actively scan for IPL ROMs, press the button below.");
             if (ImGui::Button("Start active scanning")) {
                 activeScanning = true;
