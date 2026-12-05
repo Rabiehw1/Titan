@@ -9,6 +9,7 @@
 #include <system_error>
 
 #ifdef _WIN32
+    #include <io.h>
     #ifndef WIN32_LEAN_AND_MEAN
         #define WIN32_LEAN_AND_MEAN
     #endif
@@ -130,9 +131,18 @@ namespace {
     // so they lead nowhere otherwise.
     void RedirectOutput(const fs::path &log) {
 #ifdef _WIN32
+        // _wfreopen_s opens files unshared, so titan.log can't be opened a
+        // second time for stderr: that open fails and leaves stderr closed,
+        // and the next _dup(_fileno(stderr)) (Ymir's MIDI setup) stops Titan
+        // with an invalid-parameter fast fail. Give stderr a valid stream on
+        // NUL, then point its descriptor at titan.log's.
         FILE *f = nullptr;
-        _wfreopen_s(&f, log.c_str(), L"a", stdout);
-        _wfreopen_s(&f, log.c_str(), L"a", stderr);
+        if (_wfreopen_s(&f, log.c_str(), L"a", stdout) != 0) {
+            return;
+        }
+        if (_wfreopen_s(&f, L"NUL", L"w", stderr) == 0) {
+            _dup2(_fileno(stdout), _fileno(stderr));
+        }
 #else
         (void)std::freopen(log.c_str(), "a", stdout);
         (void)std::freopen(log.c_str(), "a", stderr);
