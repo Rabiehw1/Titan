@@ -106,7 +106,8 @@ jobs:
 
   windows:
     name: Build Windows ${{ matrix.variant.name }}
-    needs: [tag, firmware]
+    # Runs alongside the firmware job; publish adds titan-ipl.bin to the zips.
+    needs: tag
     runs-on: windows-2025
     # The standard build runs on any x86-64 PC; the AVX2 build is faster on
     # processors that have AVX2, and Arcadia picks it for them.
@@ -225,11 +226,6 @@ jobs:
         sparse-checkout-cone-mode: false
         path: gcdb
 
-    - uses: actions/download-artifact@v4
-      with:
-        name: titan-firmware
-        path: firmware-build
-
     - name: Package
       shell: pwsh
       run: |
@@ -255,7 +251,6 @@ jobs:
         Copy-Item -Path ".\gcdb\gamecontrollerdb.txt"                         -Destination "$pkg\gamecontrollerdb.txt"
         Copy-Item -Path ".\README.md"                                         -Destination "$pkg\README.md"
         Copy-Item -Path ".\build\apps\ymir-sdl3\titan.exe"                    -Destination "$pkg\titan.exe"
-        Copy-Item -Path ".\firmware-build\titan-ipl.bin"                     -Destination "$pkg\titan-ipl.bin"
 
         Invoke-WebRequest -Uri "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip" -OutFile dxc.zip
         Expand-Archive -Path dxc.zip -DestinationPath .\dxc
@@ -283,7 +278,7 @@ jobs:
 
   publish:
     name: Publish release
-    needs: [tag, windows]
+    needs: [tag, firmware, windows]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.tag.outputs.version }}
@@ -299,8 +294,17 @@ jobs:
         pattern: titan-windows-*
         merge-multiple: true
         path: release
+    - uses: actions/download-artifact@v4
+      with:
+        name: titan-firmware
+        path: firmware-build
     - name: Assemble release files
       run: |
+        # titan-ipl.bin goes at the top of each zip, beside titan.exe.
+        for z in release/titan-${VERSION}-windows-*.zip; do
+          zip -j "$z" firmware-build/titan-ipl.bin
+          unzip -l "$z" | grep -q " titan-ipl.bin$"
+        done
         # Fixed name for .../releases/latest/download/<name> links.
         cp "release/titan-${VERSION}-windows-x86_64.zip" release/titan-windows-x86_64.zip
         cp "release/titan-${VERSION}-windows-x86_64-avx2.zip" release/titan-windows-x86_64-avx2.zip
