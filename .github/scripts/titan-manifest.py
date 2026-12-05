@@ -56,7 +56,10 @@ manifest = {
     "published": datetime.datetime.now(datetime.timezone.utc)
                          .strftime("%Y-%m-%dT%H:%M:%SZ"),
     "release_url": f"https://github.com/{repo}/releases/tag/{tag}",
-    "assets": {"windows-x86_64": asset(f"titan-{version}-windows-x86_64.zip")},
+    "assets": {
+        "windows-x86_64": asset(f"titan-{version}-windows-x86_64.zip"),
+        "windows-x86_64-avx2": asset(f"titan-{version}-windows-x86_64-avx2.zip"),
+    },
 }
 (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 print(json.dumps(manifest, indent=2))

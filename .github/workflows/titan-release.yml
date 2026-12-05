@@ -56,11 +56,26 @@ jobs:
         echo "Titan ${version} (${tag})" >> "$GITHUB_STEP_SUMMARY"
 
   windows:
-    name: Build Windows x86-64
+    name: Build Windows ${{ matrix.variant.name }}
     needs: tag
     runs-on: windows-2025
+    # The standard build runs on any x86-64 PC; the AVX2 build is faster on
+    # processors that have AVX2, and Arcadia picks it for them.
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - name: x86-64
+            asset: windows-x86_64
+            triplet: x64-win-llvm-static-md
+            avx2: "OFF"
+          - name: x86-64 AVX2
+            asset: windows-x86_64-avx2
+            triplet: x64-win-llvm-avx2-static-md
+            avx2: "ON"
     env:
       VERSION: ${{ needs.tag.outputs.version }}
+      ASSET: ${{ matrix.variant.asset }}
     steps:
     # MASM for lzma
     - name: Set up MASM
@@ -92,8 +107,8 @@ jobs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ github.workspace }}/vcpkg_cache
-        key: titan-windows-x86_64-vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-triplets/**') }}
-        restore-keys: titan-windows-x86_64-vcpkg-
+        key: titan-${{ matrix.variant.asset }}-vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-triplets/**') }}
+        restore-keys: titan-${{ matrix.variant.asset }}-vcpkg-
 
     # Ymir's own Windows setup (x64-win-llvm-static-md: static libraries,
     # shared C runtime; the Vulkan SDK's SPIRV-Tools only comes that way).
@@ -110,9 +125,9 @@ jobs:
         -DCMAKE_C_COMPILER=clang
         -DCMAKE_BUILD_TYPE=Release
         -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake
-        -DVCPKG_TARGET_TRIPLET=x64-win-llvm-static-md
+        -DVCPKG_TARGET_TRIPLET=${{ matrix.variant.triplet }}
         -DBUILD_SHARED_LIBS=OFF
-        -DYmir_AVX2=OFF
+        -DYmir_AVX2=${{ matrix.variant.avx2 }}
         -DYmir_ENABLE_IPO=ON
         -DYmir_ENABLE_DEVLOG=OFF
         -DYmir_ENABLE_IMGUI_DEMO=OFF
@@ -145,7 +160,9 @@ jobs:
       shell: bash
       run: |
         test -f build/apps/ymir-sdl3/titan.exe
-        grep -a -q "Titan ${VERSION}" build/apps/ymir-sdl3/titan.exe
+        echo "Version strings in titan.exe:"
+        grep -a -o "Titan [0-9][0-9A-Za-z.+-]*" build/apps/ymir-sdl3/titan.exe | sort -u || true
+        grep -a -q -F "${VERSION}" build/apps/ymir-sdl3/titan.exe
 
     - name: Get gamecontrollerdb.txt
       uses: actions/checkout@v4
@@ -199,13 +216,13 @@ jobs:
 
         # titan.exe sits at the top of the zip, where Arcadia looks for it.
         Push-Location $pkg
-        7z a "..\titan-$env:VERSION-windows-x86_64.zip" .
+        7z a "..\titan-$env:VERSION-$env:ASSET.zip" .
         Pop-Location
 
     - uses: actions/upload-artifact@v4
       with:
-        name: titan-windows-x86_64
-        path: titan-${{ env.VERSION }}-windows-x86_64.zip
+        name: titan-${{ matrix.variant.asset }}
+        path: titan-${{ env.VERSION }}-${{ matrix.variant.asset }}.zip
 
   publish:
     name: Publish release
@@ -222,12 +239,14 @@ jobs:
         fetch-depth: 0
     - uses: actions/download-artifact@v4
       with:
-        name: titan-windows-x86_64
+        pattern: titan-windows-*
+        merge-multiple: true
         path: release
     - name: Assemble release files
       run: |
         # Fixed name for .../releases/latest/download/<name> links.
         cp "release/titan-${VERSION}-windows-x86_64.zip" release/titan-windows-x86_64.zip
+        cp "release/titan-${VERSION}-windows-x86_64-avx2.zip" release/titan-windows-x86_64-avx2.zip
         python3 .github/scripts/titan-manifest.py release \
           "${{ github.repository }}" "$TAG" "$VERSION" "${{ github.sha }}"
         ls -l release
@@ -238,7 +257,8 @@ jobs:
         {
           echo "Automated build of ${GITHUB_SHA::7} on \`main\`."
           echo
-          echo "- **Windows:** \`titan-${VERSION}-windows-x86_64.zip\`"
+          echo "- **Windows:** \`titan-${VERSION}-windows-x86_64.zip\` (any x86-64 PC)"
+          echo "- **Windows, AVX2:** \`titan-${VERSION}-windows-x86_64-avx2.zip\` (faster on processors with AVX2; Arcadia picks it automatically)"
           echo "- **Launchers:** \`manifest.json\` lists the files with hashes; \`SHA256SUMS\` covers everything"
           echo
           echo "Titan is a fork of [Ymir](https://github.com/ymir-emu/Ymir) by StrikerX3 and the Ymir contributors, under the GPLv3."

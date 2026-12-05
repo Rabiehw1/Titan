@@ -29,7 +29,8 @@ titan.exe -config_path <data folder> -logs_path <logs folder> --disc <disc image
 Every push to `main` is tagged `v<series>.<run>` (series in `.github/release-series`) and published with:
 
 - `titan-<version>-windows-x86_64.zip`, with `titan.exe` at the top, plus a copy named `titan-windows-x86_64.zip`;
-- `manifest.json`: schema 1, with `name`, `console` (`saturn`), `version`, `tag`, `commit` and, under `assets.windows-x86_64`, the zip's name, URL, size and SHA-256;
+- `titan-<version>-windows-x86_64-avx2.zip`, the same built for processors with AVX2, plus `titan-windows-x86_64-avx2.zip`. Arcadia installs it on PCs that support AVX2;
+- `manifest.json`: schema 1, with `name`, `console` (`saturn`), `version`, `tag`, `commit` and, under `assets.windows-x86_64` and `assets.windows-x86_64-avx2`, each zip's name, URL, size and SHA-256;
 - `SHA256SUMS` for every file.
 
 Ymir's own README follows.
