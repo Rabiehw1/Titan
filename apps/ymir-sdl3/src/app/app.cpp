@@ -3647,6 +3647,7 @@ void App::EmulatorThread() {
 
             if (doRunFrame) [[likely]] {
                 m_context.saturn.instance->RunFrame();
+                session::Watch(*m_context.saturn.instance);
             }
 
             if (rewindEnabled && !m_context.rewinding) {

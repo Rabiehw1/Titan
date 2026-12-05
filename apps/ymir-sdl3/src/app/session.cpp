@@ -1,5 +1,7 @@
 #include "session.hpp"
 
+#include <ymir/sys/saturn.hpp>
+
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -211,6 +213,73 @@ void SetGame(const fs::path &path) {
     g_game = Utf8(path);
     if (g_state == "running") {
         WriteStatus("");
+    }
+}
+
+void Watch(ymir::Saturn &saturn) {
+    static uint64_t frame = 0;
+    static uint32_t logPrinted = 0;
+    static bool gameStarted = false;
+    static bool faultReported = false;
+    if (g_logsDir.empty()) {
+        return;
+    }
+    frame++;
+    if (frame % 30 != 0) {
+        return;
+    }
+    auto &bus = saturn.mainBus;
+
+    // The firmware's boot log: a length word at 0x002FC000 and text after it.
+    // A shorter length means the firmware restarted. Once the firmware hands
+    // over to the game, the game owns that memory, so stop reading it.
+    if (!gameStarted) {
+        const uint32_t length = bus.Peek<uint32_t>(0x002FC000);
+        if (length <= 0x3FFC) {
+            if (length < logPrinted) {
+                logPrinted = 0;
+                std::printf("[firmware] restarted\n");
+            }
+            std::string text;
+            for (uint32_t i = logPrinted; i < length; i++) {
+                const char c = static_cast<char>(bus.Peek<uint8_t>(0x002FC004 + i));
+                text += (c == '\n' || (c >= 0x20 && c < 0x7F)) ? c : '?';
+            }
+            logPrinted = length;
+            size_t pos = 0;
+            while (pos < text.size()) {
+                const size_t end = text.find('\n', pos);
+                const std::string line = text.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
+                if (!line.empty()) {
+                    std::printf("[firmware] %s\n", line.c_str());
+                    if (line.rfind("start ", 0) == 0) {
+                        gameStarted = true;
+                    }
+                }
+                if (end == std::string::npos) {
+                    break;
+                }
+                pos = end + 1;
+            }
+        }
+    }
+
+    // A CPU fault the firmware's halt handler recorded (firmware/src/start.S).
+    if (!faultReported) {
+        const uint32_t sp = bus.Peek<uint32_t>(0x06000CF0);
+        if (sp != 0) {
+            faultReported = true;
+            std::printf("[firmware] CPU fault: PC=%08X SR=%08X SP=%08X\n", bus.Peek<uint32_t>(0x06000CF4),
+                        bus.Peek<uint32_t>(0x06000CF8), sp);
+        }
+    }
+
+    // Where the master CPU is, once a second for two minutes.
+    if (frame % 60 == 0 && frame <= 60 * 120) {
+        auto &probe = saturn.masterSH2.GetProbe();
+        const uint32_t pc = probe.PC();
+        std::printf("[cpu] %3us master PC=%08X PR=%08X SP=%08X%s\n", static_cast<unsigned>(frame / 60), pc, probe.PR(),
+                    probe.R(15), (pc & 0x0FFFFFFF) < 0x00080000 ? " (firmware)" : "");
     }
 }
 
