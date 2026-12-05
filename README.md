@@ -9,7 +9,7 @@ Titan keeps Ymir's emulator and adds what Arcadia needs:
 - a Windows release on every push to `main`, built with the static C runtime, so no Visual C++ Redistributable is needed;
 - no update checks of its own, since Arcadia installs Titan's updates.
 
-Titan needs a Saturn IPL (BIOS) ROM for now, as Ymir does. A clean-room replacement is planned, so Titan can boot games without one.
+Titan needs a Saturn IPL (BIOS) ROM for now, as Ymir does. A clean-room replacement is being written, so Titan can boot games without one; its rules and plan are in [docs/titan-firmware.md](docs/titan-firmware.md).
 
 ## Launching, logs and releases
 
