@@ -170,7 +170,7 @@ void WindowManagerService::OpenWelcomeModal(bool scanIPLROMs) {
         ImGui::PopFont();
         ImGui::NewLine();
         ImGui::PushFont(imguiData->fonts.sansSerif.bold, imguiData->fontSizes.medium);
-        ImGui::TextColored(imguiData->colors.notice, "Titan requires a valid IPL (BIOS) ROM to work.");
+        ImGui::TextColored(imguiData->colors.notice, "Titan's firmware (titan-ipl.bin, next to titan.exe) is missing. Reinstall Titan, or add a Saturn IPL (BIOS) ROM.");
         ImGui::PopFont();
 
         ImGui::NewLine();

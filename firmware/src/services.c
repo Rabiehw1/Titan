@@ -1,0 +1,210 @@
+/* Titan's clean-room Saturn firmware: the services games call through the
+ * BIOS interface area (titan.h). Written from the interface as libyaul's
+ * BIOS calls use it and from Titan's emulation of the hardware; the
+ * implementation (dispatch stubs, handler table, default priorities) is
+ * Titan's own design.
+ */
+#include "titan.h"
+#include "debug.h"
+
+#define VECTORS_MASTER ((volatile uint32_t *)VEC_MASTER)
+#define VECTORS_SLAVE  ((volatile uint32_t *)VEC_SLAVE)
+#define SCU_HANDLERS   ((volatile uint32_t *)TITAN_SCU_HANDLERS)
+#define PRIORITIES     ((volatile uint32_t *)BIOS_PRIORITY_TABLE)
+
+typedef void (*handler_t)(void);
+
+/* SCU interrupt levels (Titan's SCU emulation, scu.cpp): internal sources
+ * 0-15 at 0x40-0x4F, external A-bus sources 0-15 at 0x50-0x5F. */
+static const uint8_t internal_levels[16] = {15, 14, 13, 12, 11, 10, 9, 8, 8, 6, 6, 5, 3, 2, 0, 0};
+static const uint8_t external_levels[16] = {7, 7, 7, 7, 4, 4, 4, 4, 1, 1, 1, 1, 1, 1, 1, 1};
+
+static uint32_t level_of(unsigned index)
+{
+    return index < 16 ? internal_levels[index] : external_levels[index - 16];
+}
+
+/* Default priority entry: while a handler runs, the CPU accepts only higher
+ * levels (SR) and the SCU masks every source at the same or a lower level.
+ * The low half is sign-extended, so bit 15 (A-bus) covers the external
+ * sources. */
+static uint32_t default_priority(unsigned index)
+{
+    const uint32_t level = level_of(index);
+    uint32_t mask = 0;
+    for (unsigned i = 0; i < 14; i++) {
+        if (internal_levels[i] <= level) {
+            mask |= 1u << i;
+        }
+    }
+    if (level >= 1) {
+        mask |= 0x8000u; /* A-bus */
+    }
+    return ((level << 4) << 16) | mask;
+}
+
+static uint32_t scu_index(uint32_t vector)
+{
+    return vector - 0x40;
+}
+
+/* SYS_SETUINT: register a function for an SCU interrupt (0x40-0x5F).
+ * Handlers are plain functions; the stub saves registers and returns with
+ * rte. 0 means no handler. */
+static void sys_setuint(uint32_t vector, handler_t handler)
+{
+    if (vector < 0x40 || vector > 0x5F) {
+        return;
+    }
+    const uint32_t i = scu_index(vector);
+    SCU_HANDLERS[i] = (uint32_t)handler == BIOS_DEFAULT_HDLR ? 0 : (uint32_t)handler;
+    VECTORS_MASTER[vector] = titan_scu_stubs[i];
+}
+
+static handler_t sys_getuint(uint32_t vector)
+{
+    if (vector < 0x40 || vector > 0x5F) {
+        return (handler_t)BIOS_DEFAULT_HDLR;
+    }
+    const uint32_t h = SCU_HANDLERS[scu_index(vector)];
+    return (handler_t)(h ? h : BIOS_DEFAULT_HDLR);
+}
+
+/* SYS_SETSINT: set a CPU vector directly; the handler ends with rte.
+ * Vectors 0x100 and up are the slave CPU's. 0 means the default handler. */
+static void sys_setsint(uint32_t vector, handler_t handler)
+{
+    const uint32_t value = handler ? (uint32_t)handler : BIOS_DEFAULT_HDLR;
+    if (vector >= 0x100) {
+        if (vector - 0x100 < 0x100) {
+            VECTORS_SLAVE[vector - 0x100] = value;
+        }
+    } else {
+        VECTORS_MASTER[vector] = value;
+    }
+}
+
+static handler_t sys_getsint(uint32_t vector)
+{
+    if (vector >= 0x100) {
+        return (handler_t)VECTORS_SLAVE[(vector - 0x100) & 0xFF];
+    }
+    return (handler_t)VECTORS_MASTER[vector & 0xFF];
+}
+
+static void sys_setscuim(uint32_t mask)
+{
+    REG32(BIOS_SCUIM) = mask;
+    REG32(SCU_IMS) = mask;
+}
+
+static void sys_chgscuim(uint32_t and_mask, uint32_t or_mask)
+{
+    const uint32_t sr = sr_get();
+    sr_set(sr | 0xF0);
+    const uint32_t mask = (REG32(BIOS_SCUIM) & and_mask) | or_mask;
+    REG32(BIOS_SCUIM) = mask;
+    REG32(SCU_IMS) = mask;
+    sr_set(sr);
+}
+
+/* SYS_CHGUIPR: replace the SCU priority table (32 entries). */
+static void sys_chguipr(const uint32_t *table)
+{
+    for (unsigned i = 0; i < 32; i++) {
+        PRIORITIES[i] = table[i];
+    }
+}
+
+/* SYS_CHGSYSCK: 0 = 320 mode (26 MHz), 1 = 352 mode (28 MHz). */
+static void sys_chgsysck(uint32_t mode)
+{
+    const uint32_t sr = sr_get();
+    sr_set(sr | 0xF0);
+    smpc_command(SMPC_SSHOFF);
+    smpc_command(mode ? SMPC_CKCHG352 : SMPC_CKCHG320);
+    REG32(BIOS_SYSCK) = mode ? 1 : 0;
+    sr_set(sr);
+}
+
+/* The audio CD player isn't written yet: restart the firmware instead. */
+static void sys_cd_player(void)
+{
+    titan_reboot();
+}
+
+void titan_scu_dispatch(uint32_t index)
+{
+    const uint32_t saved = REG32(BIOS_SCUIM);
+    const uint32_t priority = PRIORITIES[index];
+    const int32_t during = (int16_t)(priority & 0xFFFF);
+    const handler_t handler = (handler_t)SCU_HANDLERS[index];
+
+    REG32(SCU_IMS) = saved | (uint32_t)during;
+    sr_set((priority >> 16) & 0xF0);
+    if (handler) {
+        handler();
+    }
+    sr_set(0xF0);
+    /* The program may have changed its mask inside the handler. */
+    REG32(SCU_IMS) = REG32(BIOS_SCUIM);
+    (void)saved;
+}
+
+void smpc_command(uint8_t command)
+{
+    while (REG8(SMPC_SF) & 1) {
+    }
+    REG8(SMPC_SF) = 1;
+    REG8(SMPC_COMREG) = command;
+    while (REG8(SMPC_SF) & 1) {
+    }
+}
+
+void titan_services_init(void)
+{
+    /* Take interrupt vector numbers from the SCU instead of the SH-2's
+     * auto-vectors, so SCU sources reach vectors 0x40-0x5F. */
+    REG16(SH2_ICR) = 0x0001;
+
+    /* The "do nothing" handler lives at a fixed address programs use. */
+    memcpy((void *)BIOS_DEFAULT_HDLR, (const void *)titan_default_handler, 4);
+
+    /* Every CPU vector starts at the default handler. The faults that mean a
+     * crashed program (illegal instruction 4, illegal slot 6, CPU and DMA
+     * address errors 9 and 10) stop instead of looping through rte. NMI (11)
+     * returns: the SMPC raises it during a clock change. */
+    static const uint8_t faults[] = {4, 6, 9, 10};
+    for (unsigned v = 0; v < 128; v++) {
+        VECTORS_MASTER[v] = BIOS_DEFAULT_HDLR;
+        VECTORS_SLAVE[v] = BIOS_DEFAULT_HDLR;
+    }
+    for (unsigned i = 0; i < sizeof faults; i++) {
+        VECTORS_MASTER[faults[i]] = (uint32_t)titan_halt_handler;
+        VECTORS_SLAVE[faults[i]] = (uint32_t)titan_halt_handler;
+    }
+    for (unsigned i = 0; i < 32; i++) {
+        SCU_HANDLERS[i] = 0;
+        PRIORITIES[i] = default_priority(i);
+        VECTORS_MASTER[0x40 + i] = titan_scu_stubs[i];
+    }
+
+    REG32(BIOS_SLAVE_ENTRY) = 0;
+    REG32(BIOS_CD_PLAYER) = (uint32_t)sys_cd_player;
+    REG32(BIOS_CHGUIPR) = (uint32_t)sys_chguipr;
+    REG32(BIOS_SETUINT) = (uint32_t)sys_setuint;
+    REG32(BIOS_GETUINT) = (uint32_t)sys_getuint;
+    REG32(BIOS_SETSINT) = (uint32_t)sys_setsint;
+    REG32(BIOS_GETSINT) = (uint32_t)sys_getsint;
+    REG32(BIOS_CHGSYSCK) = (uint32_t)sys_chgsysck;
+    REG32(BIOS_SYSCK) = 0;
+    REG32(BIOS_SETSCUIM) = (uint32_t)sys_setscuim;
+    REG32(BIOS_CHGSCUIM) = (uint32_t)sys_chgscuim;
+    sys_setscuim(SCU_MASK_ALL);
+    REG32(SCU_IST) = 0;
+
+    for (unsigned i = 0; i < 0x20; i++) {
+        REG8(BIOS_SEMAPHORES + i) = 0;
+    }
+    log_line("services ready");
+}

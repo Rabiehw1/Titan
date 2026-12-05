@@ -167,6 +167,12 @@ ymir_configure_pgo()
 ## Include project libraries
 add_subdirectory(libs)
 
+# Titan: test tools for the clean-room firmware (firmware/README.md).
+option(Titan_FIRMWARE_TOOLS "Build Titan's firmware test tools" OFF)
+if (Titan_FIRMWARE_TOOLS)
+    add_subdirectory(firmware/tools)
+endif ()
+
 if (NOT Ymir_LIBRARY_ONLY)
     ## Include apps
     add_subdirectory(apps)

@@ -27,7 +27,10 @@ alike, and to every commit that touches it.
   Saturn notes and SegaRetro's own wiki articles (not the Sega documents it
   hosts).
 - libyaul (MIT), the open-source Saturn homebrew SDK, as a reference for the
-  hardware and for the interface homebrew uses.
+  hardware and for the interface homebrew uses. Not the parts of libyaul
+  that quote disassembly of Sega's BIOS (for example the comments in
+  `scu/scu/ic.h` listing BIOS code), its `cd_block_security_bypass`, or the
+  Sega objects under `ip/blobs`.
 - Titan's own emulation code (Ymir's), as the model of the hardware.
 - Yabause's high-level BIOS emulation, as a pointer only: it may show which
   behaviour is needed, but it is never copied or paraphrased. Each behaviour
@@ -57,15 +60,16 @@ core stays as it is and upstream changes keep merging.
 
 ## Plan
 
-1. **Build and load.** An SH-2 toolchain in CI, an image that sets up the
-   hardware and shows a Titan screen, and Titan using it when no IPL ROM is
-   present.
-2. **Disc boot.** Read the disc's system area through the CD block, check
-   the hardware ID, load the initial program and the first read file, set
-   up the CPUs and stacks, and start the game.
-3. **System calls.** The interrupt, interrupt-mask, semaphore and
-   clock-change services games call through the BIOS vector area, added in
-   the order games in Titan need them.
+1. **Build and load.** Done: an SH-2 toolchain in CI, an image that sets up
+   the hardware and shows a Titan screen, and Titan using it when no IPL ROM
+   is present.
+2. **Disc boot.** Done for Titan's homebrew test disc: read the system area
+   through the CD block, check the hardware ID, load the initial program and
+   the first read file, set up the CPUs and stacks, and start the program.
+   Next: try commercial discs in Titan and fix what they need.
+3. **System calls.** First version done (interrupts, masks, priorities,
+   clock change, slave entry, semaphores); extended as games in Titan need
+   more.
 4. **Backup memory.** The save-game services games use for internal and
    cartridge backup RAM.
 5. **The rest.** Region handling, the boot screen, the system settings
@@ -79,4 +83,28 @@ observation in Titan (the game and what it did).
 
 | Behaviour | Source |
 |-----------|--------|
-| | |
+| SH-2 reset vectors at ROM 0 (PC, SP), VBR, SR and on-chip registers | Titan's SH-2 emulation (`sh2.cpp`) |
+| Slave CPU told apart by BCR1 bit 15 | Titan's SH-2 emulation (`sh2.cpp`, `BCR1.MASTER`) |
+| ICR bit 0 (VECMD) = 1 so IRL interrupts take their vector from the SCU | Titan's SH-2 emulation (`sh2_intc.hpp`); observed in Titan: without it, VBlank-IN arrived as auto-vector 0x47 |
+| SCU vectors 0x40-0x4D (internal) and 0x50-0x5F (A-bus), their levels, IMS at 0x25FE00A0, IST at 0x25FE00A4, status cleared when raised, IMS set to 0xBFFF on acknowledge | Titan's SCU emulation (`scu.cpp`); vector numbers also in libyaul `scu/scu/ic.h` (enum and mask values, not its BIOS listings) |
+| Master vector table at 0x06000000, slave at 0x06000400 | libyaul `cpu/registers.h` |
+| Service pointers: SETUINT 0x06000300, GETUINT 0x06000304, SETSINT 0x06000310, GETSINT 0x06000314, CHGSYSCK 0x06000320, clock value 0x06000324, SETSCUIM 0x06000340, CHGSCUIM 0x06000344, mask value 0x06000348, CHGUIPR 0x06000280, CD player 0x0600026C, power-persistent bytes 0x06000210 | libyaul `bios.h`, `cpu/intc.h`, `scu/ic.h` (function wrappers) |
+| SCU handlers are plain functions; CPU handlers set with SETSINT end in rte; SETSINT vectors 0x100+ are the slave's | libyaul `scu/ic.h`, `cpu/intc.h` (API documentation), `scu_dma.c` (handler style) |
+| Priority table at 0x06000A80: 32 entries, SR mask in the upper half, SCU mask (sign-extended) in the lower | libyaul `scu/ic.h` (API documentation). Titan's default entries and nesting are its own design |
+| "Do nothing" handler at 0x0600083C | libyaul `bios-internal.h` |
+| Semaphore bytes at 0x06000B00 (TAS.B) | libyaul `cpu/sync.h` |
+| Slave entry: vector 0x94 (0x06000250), set with SETSINT before SMPC SSHON | libyaul `cpu/intc.h`, `cpu_dual.c` |
+| Restart entry at ROM 0x00000420 | libyaul `bios.h` (`bios_execute`) |
+| Backup library pointers at 0x06000354 and 0x06000358 (not yet implemented) | libyaul `bup/bup.c` |
+| SMPC COMREG 0x2010001F, SF 0x20100063, command codes (SSHON, SSHOFF, CKCHG352, CKCHG320) | Titan's SMPC emulation (`smpc.hpp`, `smpc.cpp`) |
+| Clock change resets VDP, SCU and SCSP, turns the slave off and raises NMI on the master, so NMI must return | Titan's SMPC emulation (`smpc.cpp` `ClockChange`, `saturn.cpp`); observed in Titan |
+| CD block registers (DTR, HIRQ, CR1-CR4 at 0x25890000) and the command handshake | libyaul `cd-block` (`cd-block_execute.c`, `cd-block-internal.h`), Titan's CD block emulation |
+| CD commands: status 0x00, initialize 0x04, end transfer 0x06, play 0x10, connect 0x30, reset selector 0x48, sector count 0x51, sector length 0x60, get and delete 0x63, abort 0x75, authenticate 0xE0, authentication result 0xE1 (4 = original Saturn disc) | libyaul `cd-block_cmds.c`, Titan's CD block emulation (`cdblock.cpp`) |
+| Drive status codes (busy 0, pause 1, ... open 6, no disc 7) | Titan's CD block emulation (`cdblock_defs.hpp`), libyaul `cd-block/cmd.h` |
+| Boot header (system ID) layout: hardware ID "SEGA SEGASATURN ", IP size 0xE0, Stack-M 0xE8, Stack-S 0xEC, 1st read address 0xF0 | SegaRetro's "ROM header" article (fan-written); Titan's header parser (`saturn_header.cpp`); libyaul `ip.h`. Conflict: libyaul's homebrew IP writes Stack-M at 0xE4, so Titan falls back to 0xE4 when 0xE8 is 0 |
+| The IP is loaded to 0x06002000 (up to 32 KiB) and programs to 0x06004000 | libyaul `ip.x`, `yaul.x` |
+| The program is the first file of the root directory, loaded before the IP's code runs | retroreversing.com's Saturn notes (fan-written); libyaul's `ip.sx` jumps to the 1st read address without loading it |
+| The IP's code starts at 0x06002100, right after the 0x100-byte header | libyaul's `ip.sx` layout (header, then the IP's code and data) |
+| ISO 9660 primary volume descriptor at sector 16, directory records | The ISO 9660 / ECMA-119 standard |
+| VDP2 registers (TVMD, RAMCTL, CYCA/B, BGON, CHCTLA, BMPNA, MPOFN, scroll and zoom, BKTAU/BKTAL, PRINA), colour RAM and VRAM layout | Titan's VDP2 emulation (`vdp2_regs.hpp`, `vdp2_defs.hpp`) |
+| 5x7 font | Drawn for Titan (`firmware/tools/make_font.py`) |

@@ -9,7 +9,7 @@ Titan keeps Ymir's emulator and adds what Arcadia needs:
 - a Windows release on every push to `main`, with the Visual C++ runtime DLLs in the zip, so no Visual C++ Redistributable install is needed;
 - no update checks of its own, since Arcadia installs Titan's updates.
 
-Titan needs a Saturn IPL (BIOS) ROM for now, as Ymir does. A clean-room replacement is being written, so Titan can boot games without one; its rules and plan are in [docs/titan-firmware.md](docs/titan-firmware.md).
+Titan ships its own clean-room Saturn firmware, `titan-ipl.bin` (source in [firmware/](firmware/), rules and plan in [docs/titan-firmware.md](docs/titan-firmware.md)). It boots discs without a Sega BIOS and is used whenever the profile has no IPL ROM of its own. It is new: the boot path and the core services work on Titan's test disc, while commercial games, saves (backup memory) and the audio CD player still need work. A Saturn IPL ROM in the profile's `roms\ipl` folder is used instead when present.
 
 ## Launching, logs and releases
 

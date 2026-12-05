@@ -1,0 +1,118 @@
+/* Titan's clean-room Saturn firmware: addresses and registers.
+ *
+ * Sources are recorded in docs/titan-firmware.md ("Source log"). The BIOS
+ * interface addresses (0x06000210 to 0x06000B00) are those homebrew calls
+ * through libyaul (MIT); hardware registers follow Titan's own emulation
+ * code (Ymir). Nothing here comes from Sega's BIOS or SDK.
+ */
+#ifndef TITAN_H
+#define TITAN_H
+
+#include <stdint.h>
+
+#define REG8(a)  (*(volatile uint8_t *)(a))
+#define REG16(a) (*(volatile uint16_t *)(a))
+#define REG32(a) (*(volatile uint32_t *)(a))
+
+/* Uncached (cache-through) view of an address. */
+#define UNCACHED(a) ((uintptr_t)(a) | 0x20000000u)
+
+/* --- Memory ---------------------------------------------------------- */
+#define HWRAM_BASE   0x06000000u
+#define LWRAM_BASE   0x00200000u
+
+/* --- BIOS interface in high work RAM (libyaul's BIOS calls) ---------- */
+#define VEC_MASTER          0x06000000u /* master VBR: 256 vectors */
+#define VEC_SLAVE           0x06000400u /* slave VBR */
+#define BIOS_PERSISTENT     0x06000210u /* power-persistent bytes */
+#define BIOS_SLAVE_ENTRY    0x06000250u /* vector 0x94: slave entry point */
+#define BIOS_CD_PLAYER      0x0600026Cu /* -> run the CD player */
+#define BIOS_CHGUIPR        0x06000280u /* -> set SCU priority table */
+#define BIOS_SETUINT        0x06000300u /* -> set SCU interrupt handler */
+#define BIOS_GETUINT        0x06000304u /* -> get SCU interrupt handler */
+#define BIOS_SETSINT        0x06000310u /* -> set CPU interrupt handler */
+#define BIOS_GETSINT        0x06000314u /* -> get CPU interrupt handler */
+#define BIOS_CHGSYSCK       0x06000320u /* -> change system clock */
+#define BIOS_SYSCK          0x06000324u /* current clock: 0=320, 1=352 */
+#define BIOS_SETSCUIM       0x06000340u /* -> set SCU interrupt mask */
+#define BIOS_CHGSCUIM       0x06000344u /* -> change SCU interrupt mask */
+#define BIOS_SCUIM          0x06000348u /* current SCU interrupt mask */
+#define BIOS_BUP_VECTOR     0x06000354u /* backup library (step 4) */
+#define BIOS_BUP_LIBRARY    0x06000358u
+#define BIOS_DEFAULT_HDLR   0x0600083Cu /* "do nothing" handler (rte) */
+#define BIOS_PRIORITY_TABLE 0x06000A80u /* 32 entries: SR<<16 | SCU mask */
+#define BIOS_SEMAPHORES     0x06000B00u /* TAS.B semaphore bytes */
+
+/* Titan's private work area (its own layout, not an interface). */
+#define TITAN_SCU_HANDLERS  0x06000C00u /* 32 handler pointers */
+#define TITAN_VARS          0x06000C80u
+#define TITAN_STACK_TOP     0x06002000u
+
+/* Where homebrew and games are loaded (libyaul's ip.x and yaul.x). */
+#define IP_ADDRESS          0x06002000u
+#define IP_MAX_SIZE         0x8000u
+
+/* --- SMPC (Ymir smpc.cpp) -------------------------------------------- */
+#define SMPC_COMREG  0x2010001Fu
+#define SMPC_SF      0x20100063u
+#define SMPC_SSHON   0x02
+#define SMPC_SSHOFF  0x03
+#define SMPC_SNDOFF  0x07
+#define SMPC_CKCHG352 0x0E
+#define SMPC_CKCHG320 0x0F
+
+/* --- SCU (Ymir scu.cpp) ---------------------------------------------- */
+#define SCU_IMS      0x25FE00A0u
+#define SCU_IST      0x25FE00A4u
+#define SCU_MASK_ALL 0x0000BFFFu
+
+/* --- SH-2 on-chip (Ymir sh2.cpp) ------------------------------------- */
+#define SH2_BCR1     0xFFFFFFE0u /* bit 15 set on the slave CPU */
+#define SH2_ICR      0xFFFFFEE0u /* bit 0 VECMD: 1 = vectors from the SCU (sh2_intc.hpp) */
+
+/* --- CD block (libyaul cd-block, Ymir cdblock.cpp) -------------------- */
+#define CDB_DTR      0x25890000u
+#define CDB_HIRQ     0x25890008u
+#define CDB_HIRQ_MASK 0x2589000Cu
+#define CDB_CR1      0x25890018u
+#define CDB_CR2      0x2589001Cu
+#define CDB_CR3      0x25890020u
+#define CDB_CR4      0x25890024u
+
+/* --- VDP2 (Ymir vdp2_regs.hpp) --------------------------------------- */
+#define VDP2_VRAM    0x25E00000u
+#define VDP2_CRAM    0x25F00000u
+#define VDP2_REG(o)  (0x25F80000u + (o))
+
+/* --- Firmware entry points used across files ------------------------- */
+void titan_main(void);
+void titan_slave_main(void);
+void titan_scu_dispatch(uint32_t index);
+void titan_services_init(void);
+void titan_reboot(void);
+
+extern const uint32_t titan_scu_stubs[32];
+extern void titan_default_handler(void);
+extern void titan_halt_handler(void);
+
+/* lib.c */
+void *memcpy(void *dst, const void *src, unsigned n);
+void *memset(void *dst, int c, unsigned n);
+int memcmp(const void *a, const void *b, unsigned n);
+
+/* SR access */
+static inline uint32_t sr_get(void)
+{
+    uint32_t sr;
+    __asm__ volatile("stc sr, %0" : "=r"(sr));
+    return sr;
+}
+static inline void sr_set(uint32_t sr)
+{
+    __asm__ volatile("ldc %0, sr" : : "r"(sr) : "memory");
+}
+
+/* SMPC command: wait until idle, issue, wait until done. */
+void smpc_command(uint8_t command);
+
+#endif

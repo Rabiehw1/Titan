@@ -94,6 +94,16 @@ void ROMService::ScanIPLROMs() {
 util::ROMLoadResult ROMService::LoadIPLROM() {
     IPLROM ipl = GetIPLROM();
     if (ipl.path.empty()) {
+        // Titan: without an IPL ROM in the profile, use Titan's own clean-room
+        // firmware shipped next to titan.exe (firmware/README.md).
+        const auto firmware = Profile::GetExecutableProfilePath() / "titan-ipl.bin";
+        if (std::filesystem::is_regular_file(firmware)) {
+            devlog::info<grp::base>("No IPL ROM found; using Titan's firmware at {}", firmware);
+            ipl.path = firmware;
+            ipl.info = nullptr;
+        }
+    }
+    if (ipl.path.empty()) {
         devlog::warn<grp::base>("No IPL ROM found");
         return util::ROMLoadResult::Fail("No IPL ROM found");
     }
