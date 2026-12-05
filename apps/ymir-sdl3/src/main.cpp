@@ -14,6 +14,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
+#include <string_view>
+#include <vector>
 
 int main(int argc, char **argv) {
 #if defined(_WIN32)
@@ -53,7 +55,17 @@ int main(int argc, char **argv) {
 #if !Ymir_LOCAL_BUILD
     try {
 #endif
-        auto result = options.parse(argc, argv);
+        // Arcadia's shared launcher options (README.md, "Launching, logs and releases"):
+        // -config_path is Ymir's --profile, -logs_path is --logs-path.
+        std::vector<const char *> args(argv, argv + argc);
+        for (auto &arg : args) {
+            if (std::string_view{arg} == "-config_path" || std::string_view{arg} == "--config_path") {
+                arg = "--profile";
+            } else if (std::string_view{arg} == "-logs_path" || std::string_view{arg} == "--logs_path") {
+                arg = "--logs-path";
+            }
+        }
+        auto result = options.parse(static_cast<int>(args.size()), args.data());
         if (showHelp) {
             fmt::println("{}", options.help());
             return 0;

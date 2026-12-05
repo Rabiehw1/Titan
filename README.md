@@ -16,8 +16,11 @@ Titan needs a Saturn IPL (BIOS) ROM for now, as Ymir does. A clean-room replacem
 Arcadia starts Titan as:
 
 ```
-titan.exe --profile <data folder> --logs-path <logs folder> --disc <disc image>
+titan.exe -config_path <data folder> -logs_path <logs folder> --disc <disc image>
 ```
+
+`-config_path` and `-logs_path` are the options every Arcadia emulator shares; in Titan they are the same as `--profile` and `--logs-path`.
+
 
 - `--profile` (`-p`) is Ymir's profile folder: `Titan.toml`, `roms\ipl`, `backup`, `savestates` and so on.
 - `--logs-path` picks the folder for `titan.log` and `last-session.json`. Without it, Titan uses `$TITAN_LOGS`, or `<profile>\logs` when `--profile` is given; otherwise it writes no session files.
