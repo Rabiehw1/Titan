@@ -86,13 +86,13 @@ int main(int argc, char **argv) {
         app::session::Start(logsDir);
 
         auto app = std::make_unique<app::App>();
-        const int result = app->Run(progOpts);
-        if (result == 0) {
+        const int exitCode = app->Run(progOpts);
+        if (exitCode == 0) {
             app::session::Finish();
         } else {
-            app::session::Fail("failed", fmt::format("exited with code {}", result));
+            app::session::Fail("failed", fmt::format("exited with code {}", exitCode));
         }
-        return result;
+        return exitCode;
 #if !Ymir_LOCAL_BUILD
     } catch (const cxxopts::exceptions::exception &e) {
         std::string msg = fmt::format("Failed to parse arguments: {}", e.what());

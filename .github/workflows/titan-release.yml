@@ -85,8 +85,11 @@ jobs:
       shell: pwsh
       run: ${{ github.workspace }}/vcpkg/bootstrap-vcpkg.bat
 
-    - name: Cache vcpkg
-      uses: actions/cache@v4
+    # Restored here and saved right after configuring, so the dependencies
+    # (built during configure) are kept even when the Titan build fails.
+    - name: Restore vcpkg cache
+      id: vcpkg-cache
+      uses: actions/cache/restore@v4
       with:
         path: ${{ github.workspace }}/vcpkg_cache
         key: titan-windows-x86_64-vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-triplets/**') }}
@@ -123,6 +126,13 @@ jobs:
         -DTitan_COMMIT=${{ github.sha }}
         -S ${{ github.workspace }}
         -G Ninja
+
+    - name: Save vcpkg cache
+      if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ github.workspace }}/vcpkg_cache
+        key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
     - name: Build
       env:
