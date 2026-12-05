@@ -114,6 +114,8 @@ jobs:
     # shared C runtime; the Vulkan SDK's SPIRV-Tools only comes that way).
     # The package carries the Visual C++ runtime DLLs instead. Update checks
     # are off: Arcadia installs Titan's updates.
+    # Values with dots are quoted: PowerShell splits an unquoted -Dname=0.1.6 at
+    # the first dot.
     - name: Configure CMake
       env:
         VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/vcpkg_cache,readwrite'
@@ -138,8 +140,8 @@ jobs:
         -DYmir_EXTRA_INLINING=ON
         -DYmir_DEV_BUILD=OFF
         -DYmir_LIBRARY_ONLY=OFF
-        -DTitan_VERSION=${{ env.VERSION }}
-        -DTitan_COMMIT=${{ github.sha }}
+        "-DTitan_VERSION=${{ env.VERSION }}"
+        "-DTitan_COMMIT=${{ github.sha }}"
         -S ${{ github.workspace }}
         -G Ninja
 
@@ -162,7 +164,7 @@ jobs:
         test -f build/apps/ymir-sdl3/titan.exe
         echo "Version strings in titan.exe:"
         grep -a -o "Titan [0-9][0-9A-Za-z.+-]*" build/apps/ymir-sdl3/titan.exe | sort -u || true
-        grep -a -q -F "${VERSION}" build/apps/ymir-sdl3/titan.exe
+        grep -a -q -F "Titan ${VERSION}" build/apps/ymir-sdl3/titan.exe
 
     - name: Get gamecontrollerdb.txt
       uses: actions/checkout@v4
