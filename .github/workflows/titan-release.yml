@@ -93,10 +93,12 @@ jobs:
       with:
         path: ${{ github.workspace }}/vcpkg_cache
         key: titan-windows-x86_64-vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-triplets/**') }}
+        restore-keys: titan-windows-x86_64-vcpkg-
 
-    # Static C runtime (x64-win-llvm-static triplet, MultiThreaded), so the
-    # package runs without the Visual C++ Redistributable. Update checks are
-    # off: Arcadia installs Titan's updates.
+    # Ymir's own Windows setup (x64-win-llvm-static-md: static libraries,
+    # shared C runtime; the Vulkan SDK's SPIRV-Tools only comes that way).
+    # The package carries the Visual C++ runtime DLLs instead. Update checks
+    # are off: Arcadia installs Titan's updates.
     - name: Configure CMake
       env:
         VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/vcpkg_cache,readwrite'
@@ -108,8 +110,7 @@ jobs:
         -DCMAKE_C_COMPILER=clang
         -DCMAKE_BUILD_TYPE=Release
         -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake
-        -DVCPKG_TARGET_TRIPLET=x64-win-llvm-static
-        -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+        -DVCPKG_TARGET_TRIPLET=x64-win-llvm-static-md
         -DBUILD_SHARED_LIBS=OFF
         -DYmir_AVX2=OFF
         -DYmir_ENABLE_IPO=ON
@@ -186,6 +187,15 @@ jobs:
         Expand-Archive -Path dxc.zip -DestinationPath .\dxc
         Copy-Item -Path ".\dxc\bin\x64\dxcompiler.dll" -Destination "$pkg\"
         Copy-Item -Path ".\dxc\bin\x64\dxil.dll"       -Destination "$pkg\"
+
+        # The Visual C++ runtime, app-local, so no Redistributable install is needed.
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+        $crt = Get-ChildItem -Directory "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT" |
+          Where-Object { $_.FullName -notmatch '\\onecore\\' } |
+          Sort-Object FullName | Select-Object -Last 1
+        if (-not $crt) { throw "Visual C++ runtime DLLs not found under $vs" }
+        Write-Host "Visual C++ runtime from $($crt.FullName)"
+        Copy-Item -Path "$($crt.FullName)\*.dll" -Destination "$pkg\"
 
         # titan.exe sits at the top of the zip, where Arcadia looks for it.
         Push-Location $pkg

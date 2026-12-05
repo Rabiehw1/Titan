@@ -6,7 +6,7 @@ Titan keeps Ymir's emulator and adds what Arcadia needs:
 
 - the program is `titan.exe`, with its own settings file (`Titan.toml`) and user profile folder (`%APPDATA%\titan\titan`);
 - session files for launchers (below);
-- a Windows release on every push to `main`, built with the static C runtime, so no Visual C++ Redistributable is needed;
+- a Windows release on every push to `main`, with the Visual C++ runtime DLLs in the zip, so no Visual C++ Redistributable install is needed;
 - no update checks of its own, since Arcadia installs Titan's updates.
 
 Titan needs a Saturn IPL (BIOS) ROM for now, as Ymir does. A clean-room replacement is being written, so Titan can boot games without one; its rules and plan are in [docs/titan-firmware.md](docs/titan-firmware.md).
