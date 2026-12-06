@@ -804,5 +804,7 @@ int main(int argc, char **argv) {
                   (unsigned long long)worstCount, shots);
     report << text;
     std::fputs(text, stdout);
+    // Drop the GPU renderer while its device still exists
+    test->VDP.UseNullRenderer();
     return differing == 0 ? 0 : 2;
 }
