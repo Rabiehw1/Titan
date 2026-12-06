@@ -102,6 +102,7 @@ struct CDLog : ymir::debug::ICDBlockTracer {
 };
 
 bool g_pad = false;
+int g_vdp1Timing = -1;
 
 // Scripted pad input: presses of `buttons` from `frame` for `length` frames.
 struct Press {
@@ -256,6 +257,8 @@ int main(int argc, char **argv) {
                 }
                 pos = end + 1;
             }
+        } else if (!std::strcmp(argv[i], "--vdp1-timing")) {
+            g_vdp1Timing = std::stoi(argv[i + 1]);
         } else if (!std::strcmp(argv[i], "--vdp2regs")) {
             g_vdp2Regs = std::atoi(argv[i + 1]) != 0;
         } else if (!std::strcmp(argv[i], "--at")) {
@@ -339,6 +342,10 @@ int main(int argc, char **argv) {
         saturn->SMPC.GetPeripheralPort1().ConnectControlPad();
     }
     saturn->Reset(true);
+    if (g_vdp1Timing >= 0) {
+        saturn->VDP.SetSlowVDP1((g_vdp1Timing & 1) != 0);
+        saturn->VDP.SetStallVDP1OnVRAMWrites((g_vdp1Timing & 2) != 0);
+    }
     if (traceCount > 0) {
         auto &p = saturn->masterSH2.GetProbe();
         uint64_t steps = 0;
