@@ -206,6 +206,7 @@ struct Direct3D12GraphicsContext::Impl {
 
         uint32 width;
         uint32 height;
+        uint32 scale = 1;
 
         std::atomic<ID3D12Fence *> computeFence; // Compute fence to be waited on
         std::atomic<UINT64> computeFenceValue;   // Value to wait for
@@ -381,8 +382,8 @@ struct Direct3D12GraphicsContext::Impl {
 
             // Create the hardware texture
             const Texture2DSpec spec{
-                .width = ymir::vdp::kMaxResH,
-                .height = ymir::vdp::kMaxResV,
+                .width = ymir::vdp::kMaxResH * kDisplayTextureMaxScale,
+                .height = ymir::vdp::kMaxResV * kDisplayTextureMaxScale,
                 .format = PixelFormat::R8G8B8A8_UNORM,
                 .access = TextureAccess::Static,
                 .filterMode = TextureFilterMode::Nearest,
@@ -1610,7 +1611,8 @@ struct Direct3D12GraphicsContext::Impl {
         return computeDisplayFrame;
     }
 
-    ID3D12Resource *GetNextDisplayOutputTexture(ID3D12Fence *fence, uint64 fenceValue, uint32 width, uint32 height) {
+    ID3D12Resource *GetNextDisplayOutputTexture(ID3D12Fence *fence, uint64 fenceValue, uint32 width, uint32 height,
+                                                uint32 scale) {
         const size_t nextIndex = GetDisplayFrameIndexForCompute();
         DisplayFrameContext &frameCtx = displayFrames[nextIndex];
 
@@ -1623,6 +1625,7 @@ struct Direct3D12GraphicsContext::Impl {
         frameCtx.computeFenceValue.store(fenceValue, std::memory_order_release);
         frameCtx.width = width;
         frameCtx.height = height;
+        frameCtx.scale = scale;
         return texture->resource.GetPointer();
     }
 
@@ -1742,7 +1745,16 @@ struct Direct3D12GraphicsContext::Impl {
                 .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
                 .PlacedFootprint = texture->footprint,
             };
-            cmdListFrame->CopyTextureRegion(&dstLocation, 0, 0, 0, &srcLocation, nullptr);
+            // Only the region holding the display
+            const D3D12_BOX srcBox{
+                .left = 0,
+                .top = 0,
+                .front = 0,
+                .right = frameCtx.width * frameCtx.scale,
+                .bottom = frameCtx.height * frameCtx.scale,
+                .back = 1,
+            };
+            cmdListFrame->CopyTextureRegion(&dstLocation, 0, 0, 0, &srcLocation, &srcBox);
         }
 
         // Transition texture to pixel shading
@@ -1791,6 +1803,7 @@ struct Direct3D12GraphicsContext::Impl {
             .id = frameCtx.textureID,
             .width = frameCtx.width,
             .height = frameCtx.height,
+            .scale = frameCtx.scale,
         };
     }
 
@@ -2055,8 +2068,8 @@ ID3D12Device *Direct3D12GraphicsContext::GetDevice() const {
 }
 
 ID3D12Resource *Direct3D12GraphicsContext::GetNextDisplayOutputTexture(ID3D12Fence *fence, uint64 fenceValue,
-                                                                       uint32 width, uint32 height) {
-    return m_impl->GetNextDisplayOutputTexture(fence, fenceValue, width, height);
+                                                                       uint32 width, uint32 height, uint32 scale) {
+    return m_impl->GetNextDisplayOutputTexture(fence, fenceValue, width, height, scale);
 }
 
 } // namespace app::gfx

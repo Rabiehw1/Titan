@@ -320,6 +320,32 @@ namespace settings::video {
                 "- Shienryuu and Pro-Pinball: The Web's graphics jitter");
         }
 
+        void ResolutionScale(SharedContext &ctx) {
+            auto &settings = ctx.serviceLocator.GetRequired<Settings>();
+            auto &videoSettings = settings.video;
+            const uint32 current = videoSettings.enhancements.resolutionScale.Get();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Internal resolution:");
+            widgets::ExplanationTooltip(
+                "Draws VDP1 graphics (sprites, polygons and 3D models) and the sprite layer at a higher resolution, "
+                "giving sharper polygon edges and more texture detail. Background layers are scaled up from the "
+                "Saturn's own resolution.\n"
+                "\n"
+                "Only applies to GPU renderers, in progressive (non-interlaced) modes with 16-bit sprites.\n"
+                "Higher scales use more video memory and GPU time.");
+            ImGui::SameLine();
+            const std::string preview = current <= 1 ? std::string{"Native (1x)"} : fmt::format("{}x", current);
+            if (ImGui::BeginCombo("##resolution_scale", preview.c_str(), ImGuiComboFlags_WidthFitPreview)) {
+                for (uint32 scale = 1; scale <= 5; ++scale) {
+                    const std::string label = scale == 1 ? std::string{"Native (1x)"} : fmt::format("{}x", scale);
+                    if (settings.MakeDirty(ImGui::Selectable(label.c_str(), scale == current))) {
+                        videoSettings.enhancements.resolutionScale = scale;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        }
+
         void TransparentMeshes(SharedContext &ctx) {
             auto &settings = ctx.serviceLocator.GetRequired<Settings>();
             auto &videoSettings = settings.video;

@@ -258,6 +258,9 @@ struct SharedContext {
         uint32 scaleY;
         uint32 fbScale = 1;
 
+        /// @brief Internal resolution scale of the latest hardware-rendered frame.
+        uint32 hwScale = 1;
+
         double scale = 1.0;             // final computed display scale
         int dCenterX = 0, dCenterY = 0; // display position (center) on window
         int dSizeX = 1, dSizeY = 1;     // display size on window

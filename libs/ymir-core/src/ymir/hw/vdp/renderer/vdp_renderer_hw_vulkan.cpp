@@ -4820,14 +4820,14 @@ struct VulkanVDPRenderer::Impl {
         if (vdp2.hiFrame) {
             const uint32 S = vdp1.hires.scale;
             vk::Image hiTarget =
-                hwCallbacks.FrameCopyRequest(computeFence.semaphore, frames.GetNextFenceValue(), HRes * S, VRes * S);
+                hwCallbacks.FrameCopyRequest(computeFence.semaphore, frames.GetNextFenceValue(), HRes, VRes, S);
             if (hiTarget) {
                 cmdList->CopyToExternalImage(hiTarget, vdp2.hiCompositeTexture.GetPointer(), HRes * S, VRes * S);
             }
         }
         vk::Image copyTarget =
             vdp2.hiFrame ? vk::Image{}
-                         : hwCallbacks.FrameCopyRequest(computeFence.semaphore, frames.GetNextFenceValue(), HRes, VRes);
+                         : hwCallbacks.FrameCopyRequest(computeFence.semaphore, frames.GetNextFenceValue(), HRes, VRes, 1);
         if (copyTarget) {
             // Copy composited output texture to provided image
             if constexpr (static_config::copyFullCompositeResource) {

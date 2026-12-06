@@ -4687,7 +4687,7 @@ struct Direct3D12VDPRenderer::Impl {
         // Request a frame from the frontend
         // TODO: consider adding support for GPU waits
         ID3D12Resource *copyTarget =
-            hwCallbacks.FrameCopyRequest(computeFence.GetPointer(), frames.GetNextFenceValue(), HRes, VRes);
+            hwCallbacks.FrameCopyRequest(computeFence.GetPointer(), frames.GetNextFenceValue(), HRes, VRes, 1);
         if (copyTarget != nullptr) {
             // Transition composited output texture to copy source
             barrierTracker.TransitionTexture(vdp2.compositeOutTexture.GetPointer(), D3D12_RESOURCE_STATE_COPY_SOURCE,

@@ -153,6 +153,7 @@ struct VulkanGraphicsContext::Impl {
 
         uint32 width = 0;
         uint32 height = 0;
+        uint32 scale = 1;
 
         std::atomic<VkSemaphore> computeSemaphore{VK_NULL_HANDLE}; // VDP renderer semaphore to wait on
         std::atomic<uint64> computeValue{0};                       // Value to wait for
@@ -2052,8 +2053,8 @@ struct VulkanGraphicsContext::Impl {
             DisplayFrameContext &frameCtx = displayFrames[n];
 
             const Texture2DSpec spec{
-                .width = ymir::vdp::kMaxResH,
-                .height = ymir::vdp::kMaxResV,
+                .width = ymir::vdp::kMaxResH * kDisplayTextureMaxScale,
+                .height = ymir::vdp::kMaxResV * kDisplayTextureMaxScale,
                 .format = PixelFormat::R8G8B8A8_UNORM,
                 .access = TextureAccess::Static,
                 .filterMode = TextureFilterMode::Nearest,
@@ -2068,7 +2069,8 @@ struct VulkanGraphicsContext::Impl {
             textures[frameCtx.textureID] = std::move(textureResult.Value());
 
             // Readback buffer for screenshots
-            frameCtx.readbackSize = size_t(ymir::vdp::kMaxResH) * ymir::vdp::kMaxResV * 4;
+            frameCtx.readbackSize = size_t(ymir::vdp::kMaxResH) * ymir::vdp::kMaxResV * 4 * kDisplayTextureMaxScale *
+                                    kDisplayTextureMaxScale;
             const vk::BufferCreateInfo bufferInfo{
                 .size = frameCtx.readbackSize,
                 .usage = vk::BufferUsageFlagBits::eTransferDst,
@@ -2136,7 +2138,8 @@ struct VulkanGraphicsContext::Impl {
         return computeDisplayFrame;
     }
 
-    vk::Image GetNextDisplayOutputTexture(vk::Semaphore semaphore, uint64 value, uint32 width, uint32 height) {
+    vk::Image GetNextDisplayOutputTexture(vk::Semaphore semaphore, uint64 value, uint32 width, uint32 height,
+                                          uint32 scale) {
         const size_t nextIndex = GetDisplayFrameIndexForCompute();
         DisplayFrameContext &frameCtx = displayFrames[nextIndex];
 
@@ -2147,6 +2150,7 @@ struct VulkanGraphicsContext::Impl {
 
         frameCtx.width = width;
         frameCtx.height = height;
+        frameCtx.scale = scale;
         frameCtx.computeValue.store(value, std::memory_order_release);
         frameCtx.computeSemaphore.store(static_cast<VkSemaphore>(semaphore), std::memory_order_release);
         return texture->image.get();
@@ -2198,7 +2202,7 @@ struct VulkanGraphicsContext::Impl {
         const bool changed = computeValue != frameCtx.lastComputeValue;
         frameCtx.lastComputeValue = computeValue;
         if (!changed) {
-            return DisplayTextureSpec{.id = frameCtx.textureID, .width = frameCtx.width, .height = frameCtx.height};
+            return DisplayTextureSpec{.id = frameCtx.textureID, .width = frameCtx.width, .height = frameCtx.height, .scale = frameCtx.scale};
         }
 
         // Wait for the renderer's copy and keep a CPU-readable copy for screenshots, in a transient command buffer
@@ -2241,11 +2245,11 @@ struct VulkanGraphicsContext::Impl {
                                       {}, {}, {}, {barrier});
         const vk::BufferImageCopy region{
             .bufferOffset = 0,
-            .bufferRowLength = 0,
-            .bufferImageHeight = 0,
+            .bufferRowLength = ymir::vdp::kMaxResH * kDisplayTextureMaxScale,
+            .bufferImageHeight = ymir::vdp::kMaxResV * kDisplayTextureMaxScale,
             .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
             .imageOffset = {0, 0, 0},
-            .imageExtent = {ymir::vdp::kMaxResH, ymir::vdp::kMaxResV, 1},
+            .imageExtent = {frameCtx.width * frameCtx.scale, frameCtx.height * frameCtx.scale, 1},
         };
         commandBuffer.copyImageToBuffer(texture->image.get(), vk::ImageLayout::eTransferSrcOptimal,
                                         frameCtx.readbackBuffer.get(), region);
@@ -2288,7 +2292,7 @@ struct VulkanGraphicsContext::Impl {
         frameCtx.readbackTick = signalTick;
         currFrame.waitTick = mainSemaphoreTick++;
 
-        return DisplayTextureSpec{.id = frameCtx.textureID, .width = frameCtx.width, .height = frameCtx.height};
+        return DisplayTextureSpec{.id = frameCtx.textureID, .width = frameCtx.width, .height = frameCtx.height, .scale = frameCtx.scale};
     }
 
     void ResetDisplayOutputTextures() {
@@ -2509,8 +2513,8 @@ std::optional<ymir::vdp::VulkanRendererDeviceInfo> VulkanGraphicsContext::GetVDP
 }
 
 vk::Image VulkanGraphicsContext::GetNextDisplayOutputTexture(vk::Semaphore semaphore, uint64 value, uint32 width,
-                                                             uint32 height) {
-    return m_impl->GetNextDisplayOutputTexture(semaphore, value, width, height);
+                                                             uint32 height, uint32 scale) {
+    return m_impl->GetNextDisplayOutputTexture(semaphore, value, width, height, scale);
 }
 
 util::VoidResult<> VulkanGraphicsContext::SetPresentMode(PresentMode mode) {

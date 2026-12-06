@@ -502,6 +502,8 @@ struct Settings {
         struct Enhancements {
             util::Observable<bool> deinterlace;
             util::Observable<bool> transparentMeshes;
+            /// @brief Internal resolution scale for GPU renderers (1..5).
+            util::Observable<uint32> resolutionScale;
         } enhancements;
     } video;
 

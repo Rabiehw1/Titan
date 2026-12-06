@@ -38,7 +38,8 @@ GraphicsService::~GraphicsService() {}
 void GraphicsService::RegisterHardwareRendererCallbacks(ymir::vdp::VDP &vdp) {
 #if YMIR_PLATFORM_HAS_DIRECT3D
     vdp.SetDirect3D12FrameCopyRequestCallback(
-        {this, [](ID3D12Fence *fence, uint64 fenceValue, uint32 width, uint32 height, void *ctx) -> ID3D12Resource * {
+        {this, [](ID3D12Fence *fence, uint64 fenceValue, uint32 width, uint32 height, uint32 scale,
+                  void *ctx) -> ID3D12Resource * {
              auto &graphicsService = *static_cast<GraphicsService *>(ctx);
              SharedContext &sharedCtx = graphicsService.m_context;
              if (sharedCtx.screen.videoSync) {
@@ -48,12 +49,13 @@ void GraphicsService::RegisterHardwareRendererCallbacks(ymir::vdp::VDP &vdp) {
              if (graphicsContext == nullptr) {
                  return nullptr;
              }
-             return graphicsContext->GetNextDisplayOutputTexture(fence, fenceValue, width, height);
+             return graphicsContext->GetNextDisplayOutputTexture(fence, fenceValue, width, height, scale);
          }});
 #endif
 #if YMIR_PLATFORM_HAS_VULKAN
     vdp.SetVulkanFrameCopyRequestCallback(
-        {this, [](vk::Semaphore semaphore, uint64 value, uint32 width, uint32 height, void *ctx) -> vk::Image {
+        {this, [](vk::Semaphore semaphore, uint64 value, uint32 width, uint32 height, uint32 scale,
+                  void *ctx) -> vk::Image {
              auto &graphicsService = *static_cast<GraphicsService *>(ctx);
              SharedContext &sharedCtx = graphicsService.m_context;
              if (sharedCtx.screen.videoSync) {
@@ -63,7 +65,7 @@ void GraphicsService::RegisterHardwareRendererCallbacks(ymir::vdp::VDP &vdp) {
              if (graphicsContext == nullptr) {
                  return nullptr;
              }
-             return graphicsContext->GetNextDisplayOutputTexture(semaphore, value, width, height);
+             return graphicsContext->GetNextDisplayOutputTexture(semaphore, value, width, height, scale);
          }});
 #endif
 }

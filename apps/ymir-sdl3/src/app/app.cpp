@@ -340,6 +340,8 @@ int App::Run(const CommandLineOptions &options) {
             [&](bool value) { m_context.EnqueueEvent(events::emu::SetDeinterlace(value)); });
         videoSettings.enhancements.transparentMeshes.Observe(
             [&](bool value) { m_context.EnqueueEvent(events::emu::SetTransparentMeshes(value)); });
+        videoSettings.enhancements.resolutionScale.Observe(
+            [&](uint32 value) { m_context.EnqueueEvent(events::emu::SetResolutionScale(value)); });
     }
 
     // Profile priority:
@@ -974,9 +976,13 @@ void App::RunEmulator() {
             const std::optional<gfx::DisplayTextureSpec> hwFbTexture = gfxCtx.AcquireCurrentDisplayOutputTexture();
             if (hwFbTexture) {
                 screen.SetResolution(hwFbTexture->width, hwFbTexture->height);
+                screen.hwScale = hwFbTexture->scale;
 
                 const gfx::TextureID dispTextureID = m_graphicsService.GetTextureID(dispTexture);
-                gfx::FRect srcRect{.x = 0.0f, .y = 0.0f, .w = (float)screen.width, .h = (float)screen.height};
+                gfx::FRect srcRect{.x = 0.0f,
+                                   .y = 0.0f,
+                                   .w = (float)(screen.width * hwFbTexture->scale),
+                                   .h = (float)(screen.height * hwFbTexture->scale)};
                 gfxCtx.RenderToTexture(hwFbTexture->id, dispTextureID, srcRect, dstRect);
                 gfxCtx.ReleaseCurrentDisplayOutputTexture();
             }
@@ -1978,9 +1984,14 @@ void App::RunEmulator() {
                 ss.fbWidth = screen.width;
                 ss.fbHeight = screen.height;
                 if (vdp.GetRenderer().IsHardwareRenderer()) {
-                    // Hardware renderers always copy the full resolution texture
-                    ss.fb.resize(vdp::kMaxResH * vdp::kMaxResV);
-                    const size_t framebufferSize = vdp::kMaxResH * vdp::kMaxResV * sizeof(uint32);
+                    // Hardware renderers copy the display region of the (scaled) display texture, with rows as wide
+                    // as the texture; the screenshot keeps the internal resolution
+                    const uint32 hwScale = screen.hwScale;
+                    const size_t pitch = vdp::kMaxResH * gfx::kDisplayTextureMaxScale;
+                    ss.fbWidth = screen.width * hwScale;
+                    ss.fbHeight = screen.height * hwScale;
+                    ss.fb.resize(pitch * vdp::kMaxResV * gfx::kDisplayTextureMaxScale);
+                    const size_t framebufferSize = ss.fb.size() * sizeof(uint32);
                     gfx::IGraphicsContext &gfxCtx = m_graphicsService.GetGraphicsContext();
                     auto result = gfxCtx.DownloadDisplayOutputTexture(ss.fb.data(), framebufferSize);
                     if (result) {
@@ -1996,12 +2007,12 @@ void App::RunEmulator() {
                     }
 
                     // Shrink it down to size in-place
-                    for (uint32 y = 1; y < screen.height; ++y) {
-                        const size_t srcPos = y * vdp::kMaxResH;
-                        const size_t dstPos = y * screen.width;
-                        std::copy_n(&ss.fb[srcPos], screen.width, &ss.fb[dstPos]);
+                    for (uint32 y = 1; y < ss.fbHeight; ++y) {
+                        const size_t srcPos = y * pitch;
+                        const size_t dstPos = y * ss.fbWidth;
+                        std::copy_n(&ss.fb[srcPos], ss.fbWidth, &ss.fb[dstPos]);
                     }
-                    ss.fb.resize(screen.width * screen.height);
+                    ss.fb.resize(size_t(ss.fbWidth) * ss.fbHeight);
                 } else {
                     // The software renderer already outputs the frame in a compact vector
                     ss.fb.resize(screen.width * screen.height);

@@ -36,9 +36,11 @@ struct VulkanRendererDeviceInfo {
 /// @param[in] value the semaphore value that signals the end of the copy
 /// @param[in] width the current display width
 /// @param[in] height the current display height
+/// @param[in] scale the internal resolution scale of the frame; the frame occupies (width*scale) by (height*scale)
+/// pixels, so the image must be `scale` times larger in each direction than the sizes above
 /// @return the image to copy into, or a null handle to omit the copy for this frame
 using CBVulkanFrameCopyRequestCallback =
-    util::OptionalCallback<vk::Image(vk::Semaphore timeline, uint64 value, uint32 width, uint32 height)>;
+    util::OptionalCallback<vk::Image(vk::Semaphore timeline, uint64 value, uint32 width, uint32 height, uint32 scale)>;
 
 /// @brief Callbacks specific to the Vulkan VDP renderer.
 struct VulkanRendererCallbacks {

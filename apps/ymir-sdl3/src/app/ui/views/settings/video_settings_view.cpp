@@ -50,6 +50,7 @@ void VideoSettingsView::Display() {
 
     widgets::settings::video::enhancements::Deinterlace(m_context);
     widgets::settings::video::enhancements::TransparentMeshes(m_context);
+    widgets::settings::video::enhancements::ResolutionScale(m_context);
 
     // -----------------------------------------------------------------------------------------------------------------
 

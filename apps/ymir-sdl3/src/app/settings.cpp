@@ -1139,6 +1139,7 @@ void Settings::ResetToDefaults() {
     video.swRenderer.threadedDeinterlacer = true;
     video.enhancements.deinterlace = false;
     video.enhancements.transparentMeshes = false;
+    video.enhancements.resolutionScale = 1;
 
     audio.volume = 0.8;
     audio.mute = false;
@@ -1660,6 +1661,9 @@ SettingsLoadResult Settings::Load(const std::filesystem::path &path) {
             if (auto tblEnhancements = tblVideo["Enhancements"]) {
                 Parse(tblEnhancements, "Deinterlace", video.enhancements.deinterlace);
                 Parse(tblEnhancements, "TransparentMeshes", video.enhancements.transparentMeshes);
+                auto resolutionScale = video.enhancements.resolutionScale.Get();
+                Parse(tblEnhancements, "ResolutionScale", resolutionScale);
+                video.enhancements.resolutionScale = std::clamp(resolutionScale, 1u, 5u);
             }
         } else {
             Parse(tblVideo, "Deinterlace", video.enhancements.deinterlace);
@@ -2074,6 +2078,7 @@ SettingsSaveResult Settings::Save() {
             {"Enhancements", toml::table{{
                 {"Deinterlace", video.enhancements.deinterlace.Get()},
                 {"TransparentMeshes", video.enhancements.transparentMeshes.Get()},
+                {"ResolutionScale", video.enhancements.resolutionScale.Get()},
             }}},
         }}},
 

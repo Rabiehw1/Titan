@@ -233,12 +233,12 @@ struct D3D12Capture {
     }
 
     static ID3D12Resource *OnRequest(ID3D12Fence *computeFence, uint64_t value, uint32_t width, uint32_t height,
-                                     void *ctx) {
+                                     uint32_t scale, void *ctx) {
         auto &self = *static_cast<D3D12Capture *>(ctx);
         self.computeFence = computeFence;
         self.computeValue = value;
-        self.width = width;
-        self.height = height;
+        self.width = width * scale;
+        self.height = height * scale;
         self.requested = true;
         return self.target.Get();
     }
@@ -521,12 +521,12 @@ struct VulkanCapture {
         };
     }
 
-    static vk::Image OnRequest(vk::Semaphore sem, uint64_t value, uint32_t w, uint32_t h, void *ctx) {
+    static vk::Image OnRequest(vk::Semaphore sem, uint64_t value, uint32_t w, uint32_t h, uint32_t scale, void *ctx) {
         auto &self = *static_cast<VulkanCapture *>(ctx);
         self.timeline = sem;
         self.timelineValue = value;
-        self.width = w;
-        self.height = h;
+        self.width = w * scale;
+        self.height = h * scale;
         self.requested = true;
         return self.target;
     }

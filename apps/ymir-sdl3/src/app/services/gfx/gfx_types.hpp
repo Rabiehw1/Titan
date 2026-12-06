@@ -230,6 +230,10 @@ struct Texture2DSpec {
 };
 
 /// @brief Specifications for a display texture.
+/// @brief Largest internal resolution scale of hardware-rendered display textures; they are this many times larger than
+/// the Saturn's maximum resolution in each direction.
+inline constexpr uint32 kDisplayTextureMaxScale = 5;
+
 struct DisplayTextureSpec {
     /// @brief The texture's identifier.
     TextureID id;
@@ -239,6 +243,9 @@ struct DisplayTextureSpec {
 
     /// @brief The height of the display contained in the texture.
     uint32 height;
+
+    /// @brief Internal resolution scale: the display occupies (width*scale) by (height*scale) texels.
+    uint32 scale = 1;
 };
 
 } // namespace app::gfx
