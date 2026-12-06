@@ -35,6 +35,13 @@ static const uint interlaceMode = BitExtract(g_commonParams.displayParams, 2, 2)
 static const uint oddField = BitExtract(g_commonParams.displayParams, 4, 1);
 static const bool exclusiveMonitor = BitTest(g_commonParams.displayParams, 5);
 static const bool hiResH = BitTest(g_commonParams.displayParams, 8);
+
+// Internal resolution scale: > 1 when rendering the rotation layers at hi-res (g_layerOut is then the hi-res RBG
+// texture with RBG0 and RBG1 in slices 0 and 1)
+static const uint kScale = max(BitExtract(g_commonParams.enhancements, 4, 4), 1u);
+// Sub-pixel position within the rotation layer's native pixel, as numerator over denominator (hi-res mode)
+static uint2 g_subNum = uint2(0, 0);
+static uint2 g_subDen = uint2(1, 1);
 static const bool palMode = BitTest(g_commonParams.displayParams, 9);
 static const uint hreso = BitExtract(g_commonParams.displayParams, 10, 3);
 static const uint vreso = BitExtract(g_commonParams.displayParams, 13, palMode ? 2 : 1);
@@ -419,8 +426,22 @@ RotCoefficient ReadRotCoefficient(const uint coeffDataSize, const uint coeffData
 // ---------------------------------------------------------------------------------------------------------------------
 // Rotation parameter calculation
 
+// Reads the rotation parameter line base, advanced to the current sub-line in hi-res mode
+RotParamBase GetRotParamBase(uint index, uint y) {
+    RotParamBase base = g_rotParamBases[index * kMaxNormalResV + y];
+    if (g_subNum.y != 0) {
+        const int deltaXst = SignExtend(ReadVRAM32(base.tableAddress + 0x0C) >> 6, 13);
+        const int deltaYst = SignExtend(ReadVRAM32(base.tableAddress + 0x10) >> 6, 13);
+        const int dKAst = SignExtend(ReadVRAM32(base.tableAddress + 0x58) >> 6, 20);
+        base.Xst += deltaXst * int(g_subNum.y) / int(g_subDen.y);
+        base.Yst += deltaYst * int(g_subNum.y) / int(g_subDen.y);
+        base.KA = uint(int(base.KA) + dKAst * int(g_subNum.y) / int(g_subDen.y));
+    }
+    return base;
+}
+
 uint2 CalcRotationScreenCoords(uint2 pos, uint index) {
-    const RotParamBase base = g_rotParamBases[index * kMaxNormalResV + pos.y];
+    const RotParamBase base = GetRotParamBase(index, pos.y);
     const uint coeffParamsOffset = 6 + index * 5;
     const bool coeffTableEnable = BitTest(g_commonParams.rotParams, coeffParamsOffset + 0);
     const uint coeffDataSize = BitExtract(g_commonParams.rotParams, coeffParamsOffset + 1, 1);
@@ -471,7 +492,7 @@ uint2 CalcRotationScreenCoords(uint2 pos, uint index) {
 
     if (coeffTableEnable) {
         // Current coefficient address (16.10)
-        const uint KAxofs = coeffDataPerDot ? pos.x * t.dKAx : 0;
+        const uint KAxofs = coeffDataPerDot ? pos.x * t.dKAx + t.dKAx * int(g_subNum.x) / int(g_subDen.x) : 0;
         const uint KA = base.KA + KAxofs;
 
         // Read and apply rotation coefficient
@@ -494,8 +515,8 @@ uint2 CalcRotationScreenCoords(uint2 pos, uint index) {
     }
 
     // Current screen coordinates (18.10)
-    const int scrX = Xsp + pos.x * scrXIncH;
-    const int scrY = Ysp + pos.x * scrYIncH;
+    const int scrX = Xsp + pos.x * scrXIncH + scrXIncH * int(g_subNum.x) / int(g_subDen.x);
+    const int scrY = Ysp + pos.x * scrYIncH + scrYIncH * int(g_subNum.x) / int(g_subDen.x);
 
     // Resulting screen coordinates (26.0)
     // (16*10) + 10 = 26 + 10 frac bits
@@ -511,7 +532,7 @@ uint2 CalcRotationScreenCoords(uint2 pos, uint index) {
 }
 
 RotCoefficient CalcRotationCoefficient(uint2 pos, uint index) {
-    const RotParamBase base = g_rotParamBases[index * kMaxNormalResV + pos.y];
+    const RotParamBase base = GetRotParamBase(index, pos.y);
     const uint coeffParamsOffset = 6 + index * 5;
     const bool coeffTableEnable = BitTest(g_commonParams.rotParams, coeffParamsOffset + 0);
 
@@ -519,7 +540,7 @@ RotCoefficient CalcRotationCoefficient(uint2 pos, uint index) {
     if (coeffTableEnable) {
         // Current coefficient address (16.10)
         const int dKAx = SignExtend(ReadVRAM32(base.tableAddress + 0x5C) >> 6, 20);
-        const uint KAxofs = coeffDataPerDot ? pos.x * dKAx : 0;
+        const uint KAxofs = coeffDataPerDot ? pos.x * dKAx + dKAx * int(g_subNum.x) / int(g_subDen.x) : 0;
         const uint KA = base.KA + KAxofs;
 
         // Read and apply rotation coefficient
@@ -1105,6 +1126,10 @@ uint SelectRotationParameter(const RBGParams params, uint2 pos) {
 }
 
 void StoreRotationLineColorData(uint2 pos, uint2 rotPos, uint index, uint rotSel) {
+    if (kScale > 1) {
+        // The native pass stores the line colour data
+        return;
+    }
     const bool lineColorEnabled = BitTest(g_commonParams.layerParams, 12 + index);
     if (!lineColorEnabled) {
         return;
@@ -1237,6 +1262,11 @@ uint4 DrawRBG(uint2 pos, // pixel coordinates
     }
 
     if (hiResH) {
+        if (kScale > 1) {
+            // Two screen pixels per rotation pixel: the sub-pixel position spans both
+            g_subNum.x += (pos.x & 1) * g_subDen.x;
+            g_subDen.x *= 2;
+        }
         pos.x >>= 1;
     }
     if (deinterlace && interlaceMode >= kInterlaceModeSingleDensity) {
@@ -1280,6 +1310,17 @@ bool InsideColorCalcWindow(uint2 pos) {
 
 [numthreads(32, 1, 7)]
 void CSMain(uint3 id : SV_DispatchThreadID) {
+    if (kScale > 1) {
+        // Hi-res rotation layers: id.xy are hi-res pixels, id.z selects RBG0/RBG1
+        if (id.z >= 2) {
+            return;
+        }
+        const uint2 hiCoord = uint2(id.x, id.y + g_commonParams.startY * kScale);
+        g_subNum = hiCoord % kScale;
+        g_subDen = uint2(kScale, kScale);
+        g_layerOut[uint3(hiCoord, id.z)] = DrawRBG(hiCoord / kScale, id.z);
+        return;
+    }
     const uint2 drawCoord = uint2(id.x, id.y + g_commonParams.startY);
     const uint3 outCoord = uint3(drawCoord.x, GetY(drawCoord.y, false), id.z);
     if (id.z <= 3) {

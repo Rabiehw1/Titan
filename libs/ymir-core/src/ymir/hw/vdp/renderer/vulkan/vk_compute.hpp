@@ -297,7 +297,7 @@ inline vk::Result CreateImageView(Resource &res, bool array, vk::ImageView &out)
 /// (binding 32+n), both starting at 1.
 class DescriptorTable {
 public:
-    static constexpr std::size_t kMaxSources = 9;
+    static constexpr std::size_t kMaxSources = 10;
 
     template <typename... TViews>
     void Bind(TViews... views) {

@@ -585,6 +585,10 @@ struct VulkanVDPRenderer::Impl {
         vkc::View hiSpriteAttrsUAV;
         vkc::Resource hiCompositeTexture;
         vkc::View hiCompositeUAV;
+        /// @brief Hi-res RBG0/RBG1 layer outputs (2 slices).
+        vkc::Resource hiRBGTexture;
+        vkc::View hiRBGSRV;
+        vkc::View hiRBGUAV;
         /// @brief Whether the current frame is composed at hi-res (decided at the start of the frame).
         bool hiFrame = false;
 
@@ -824,6 +828,7 @@ struct VulkanVDPRenderer::Impl {
         /// @brief Descriptor tables for the hi-res sprite layer and composition.
         vkc::DescriptorTable hiDrawSpriteDescs;
         vkc::DescriptorTable hiComposeDescs;
+        vkc::DescriptorTable hiDrawBGsDescs;
 
         /// @brief Pipeline state object for drawing background layers.
         vkc::PipelineState drawBGsPSO;
@@ -1829,7 +1834,7 @@ struct VulkanVDPRenderer::Impl {
             frameCtx.composeDescs.Bind(&frameCtx.composeParamsSRV, &frameCtx.layerOutSRV, &frameCtx.lnclBackSRV,
                                        &frameCtx.rbgLineColorOutSRV, &frameCtx.spriteAttrsSRV,
                                        &frameCtx.colorCalcWindowSRV, &frameCtx.layerOutSRV, &frameCtx.spriteAttrsSRV,
-                                       &vdp2.compositeOutUAV);
+                                       &frameCtx.layerOutSRV, &vdp2.compositeOutUAV);
         }
 
         // Move all images to the GENERAL layout
@@ -2000,6 +2005,7 @@ struct VulkanVDPRenderer::Impl {
         vdp2.hiSpriteTexture.Release();
         vdp2.hiSpriteAttrsTexture.Release();
         vdp2.hiCompositeTexture.Release();
+        vdp2.hiRBGTexture.Release();
         hires.scale = 1;
         hires.active = false;
         if (scale <= 1) {
@@ -2065,6 +2071,16 @@ struct VulkanVDPRenderer::Impl {
             !result) {
             return result;
         }
+        if (auto result = CreateTexture(vdp2.hiRBGTexture, Fmt::R8G8B8A8_UINT, kMaxResH * scale, kMaxResV * scale, 2,
+                                        true,
+                                        {
+                                            .srv = &vdp2.hiRBGSRV,
+                                            .uav = &vdp2.hiRBGUAV,
+                                            .name = "[Ymir-VDP2] Hi-res rotation layers",
+                                        });
+            !result) {
+            return result;
+        }
         for (vkc::Resource *image : pendingImageInits) {
             cmdList.InitImage(*image);
         }
@@ -2090,7 +2106,11 @@ struct VulkanVDPRenderer::Impl {
             frameCtx.hiComposeDescs.Bind(&frameCtx.composeParamsSRV, &frameCtx.layerOutSRV, &frameCtx.lnclBackSRV,
                                          &frameCtx.rbgLineColorOutSRV, &frameCtx.spriteAttrsSRV,
                                          &frameCtx.colorCalcWindowSRV, &vdp2.hiSpriteSRV, &vdp2.hiSpriteAttrsSRV,
-                                         &vdp2.hiCompositeUAV);
+                                         &vdp2.hiRBGSRV, &vdp2.hiCompositeUAV);
+            frameCtx.hiDrawBGsDescs.Bind(&frameCtx.layerRenderParamsSRV, &vdp2.vramSRV, &frameCtx.cramColorSRV,
+                                         &frameCtx.cramRotCoeffSRV, &frameCtx.rotParamBasesSRV,
+                                         &frameCtx.spriteAttrsSRV, &vdp2.hiRBGUAV, &frameCtx.rbgLineColorOutUAV,
+                                         &frameCtx.colorCalcWindowUAV);
         }
 
         hires.scale = scale;
@@ -4751,6 +4771,16 @@ struct VulkanVDPRenderer::Impl {
                                               &vdp2.cpuCommonRenderParams, 0);
         cmdList->SetComputeRootDescriptorTable(1, frameCtx.drawBGsDescs.GetGPUHandle());
         cmdList->Dispatch(HRes / 32, numLines, 1);
+
+        if (vdp2.hiFrame && (vdpState.regs2.bgEnabled[4] || vdpState.regs2.bgEnabled[5])) {
+            // Hi-res rotation layers, sampled at sub-pixel positions
+            const uint32 S = vdp1.hires.scale;
+            VDP2CommonRenderParams params = vdp2.cpuCommonRenderParams;
+            params.enhancements.fbScale = S;
+            cmdList->SetComputeRoot32BitConstants(0, sizeof(params) / sizeof(uint32), &params, 0);
+            cmdList->SetComputeRootDescriptorTable(1, frameCtx.hiDrawBGsDescs.GetGPUHandle());
+            cmdList->Dispatch((HRes * S + 31) / 32, numLines * S, 1);
+        }
     }
 
     void VDP2ComposeLines(uint32 y) {

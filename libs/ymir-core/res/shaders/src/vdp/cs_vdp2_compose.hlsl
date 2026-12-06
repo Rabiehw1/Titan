@@ -25,6 +25,8 @@ Texture2D<uint> g_colorCalcWindowIn : register(t6);
 // Hi-res sprite layer and attributes (slices 0 = sprite, 1 = mesh); used when kScale > 1
 Texture2DArray<uint4> g_hiSpriteIn : register(t7);
 Texture2DArray<uint> g_hiSpriteAttrsIn : register(t8);
+// Hi-res rotation layers (slices 0 = RBG0, 1 = RBG1); used when kScale > 1
+Texture2DArray<uint4> g_hiRBGIn : register(t9);
 
 VK_IMAGE_FORMAT("rgba8") RWTexture2D<float4> g_compositeOut : register(u1);
 
@@ -120,6 +122,9 @@ bool IsLayerEnabled(uint layer) {
 uint4 LayerIn(uint2 pos, uint layer) {
     if (kScale > 1 && layer >= kBGLayerSprite) {
         return g_hiSpriteIn[uint3(g_hiPos, layer - kBGLayerSprite)];
+    }
+    if (kScale > 1 && (layer == kBGLayerRBG0 || layer == kBGLayerRBG1)) {
+        return g_hiRBGIn[uint3(g_hiPos, layer - kBGLayerRBG0)];
     }
     return g_layerIn[uint3(pos, layer)];
 }
