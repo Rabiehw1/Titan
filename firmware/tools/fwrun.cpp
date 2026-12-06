@@ -3,13 +3,17 @@
 //
 // Usage: fwrun <ipl.bin> [--disc <image>] [--frames N] [--png out.png]
 //              [--peek address[:count]] ... [--trace lo:hi:count] [--events 1]
-//              [--calls from:to] [--pad 1]
+//              [--calls from:to] [--pad 1] [--input frame:buttons:length,...]
+//              [--shots prefix:every]
 //
 // --events prints, per frame, both CPUs' PC and PR, the CD block commands and
-// responses, and any change in the firmware's trap record count.
+// responses, SCU DMA transfers, and any change in the firmware's trap record count.
 // --calls prints call targets, call sites, argument registers and return
 // values on the master SH-2 for frames from..to.
-// --pad 1 connects a control pad to port 1.
+// --pad 1 connects a control pad to port 1; --input also presses buttons on
+// it (S start, A B C X Y Z L R, U D < > directions) at the given frames.
+// --shots saves the screen every `every` frames as prefix-NNNNN.png.
+// --watchw address reports CPU writes to a longword (at most one per frame).
 // All of these show addresses and register values only, never code bytes.
 //
 // --trace steps the master SH-2 one instruction at a time until its PC is
@@ -29,6 +33,9 @@
 
 #include <ymir/debug/cdblock_tracer_base.hpp>
 #include <ymir/debug/sh2_tracer_base.hpp>
+#include <ymir/debug/scu_tracer_base.hpp>
+#include <ymir/debug/watchpoint_defs.hpp>
+#include <ymir/hw/smpc/peripheral/peripheral_report.hpp>
 
 #include <cstdio>
 #include <cstdlib>
@@ -90,6 +97,75 @@ struct CDLog : ymir::debug::ICDBlockTracer {
 };
 
 bool g_pad = false;
+
+// Scripted pad input: presses of `buttons` from `frame` for `length` frames.
+struct Press {
+    unsigned frame, length;
+    uint16_t buttons;
+};
+std::vector<Press> g_presses;
+std::string g_shotPrefix;
+uint32_t g_watch = 0;
+unsigned g_shotEvery = 0;
+
+uint16_t ParseButtons(const std::string &text) {
+    using B = ymir::peripheral::Button;
+    uint16_t bits = 0;
+    for (char c : text) {
+        B b = B::None;
+        switch (c) {
+        case 'S': b = B::Start; break;
+        case 'A': b = B::A; break;
+        case 'B': b = B::B; break;
+        case 'C': b = B::C; break;
+        case 'X': b = B::X; break;
+        case 'Y': b = B::Y; break;
+        case 'Z': b = B::Z; break;
+        case 'L': b = B::L; break;
+        case 'R': b = B::R; break;
+        case 'U': b = B::Up; break;
+        case 'D': b = B::Down; break;
+        case '<': b = B::Left; break;
+        case '>': b = B::Right; break;
+        }
+        bits |= static_cast<uint16_t>(b);
+    }
+    return bits;
+}
+
+void PadReport(ymir::peripheral::PeripheralReport &report, void *) {
+    using B = ymir::peripheral::Button;
+    uint16_t pressed = 0;
+    for (const auto &p : g_presses) {
+        if (g_frameNo >= p.frame && g_frameNo < p.frame + p.length) {
+            pressed |= p.buttons;
+        }
+    }
+    // Buttons are active low: a cleared bit is a pressed button.
+    report.report.controlPad.buttons = static_cast<B>(static_cast<uint16_t>(B::Default) & ~pressed);
+}
+
+void SavePNG(const std::string &path) {
+    if (g_frame.width == 0) {
+        return;
+    }
+    std::vector<uint8_t> rgb(size_t(g_frame.width) * g_frame.height * 3);
+    for (size_t i = 0; i < g_frame.pixels.size(); i++) {
+        const uint32_t px = g_frame.pixels[i];
+        rgb[i * 3 + 0] = px & 0xFF;
+        rgb[i * 3 + 1] = (px >> 8) & 0xFF;
+        rgb[i * 3 + 2] = (px >> 16) & 0xFF;
+    }
+    stbi_write_png(path.c_str(), int(g_frame.width), int(g_frame.height), 3, rgb.data(), int(g_frame.width) * 3);
+}
+struct SCULog : ymir::debug::ISCUTracer {
+    void DMA(uint8_t ch, uint32_t src, uint32_t dst, uint32_t count, uint32_t, uint32_t, bool indirect,
+             uint32_t) override {
+        std::printf("[%5u] scu dma ch%u %08X -> %08X count %X%s\n", g_frameNo, ch, src, dst, count,
+                    indirect ? " (indirect)" : "");
+    }
+};
+
 unsigned g_callFrom = ~0u, g_callTo = 0;
 
 // Logs call targets (addresses only) on the master SH-2 in a frame range.
@@ -100,6 +176,20 @@ struct CallLog : ymir::debug::ISH2Tracer {
             auto &p = saturn->masterSH2.GetProbe();
             std::printf("[%5u] call %08X from %08X r4=%08X r5=%08X r6=%08X r7=%08X\n", g_frameNo, target, p.PC(),
                         p.R(4), p.R(5), p.R(6), p.R(7));
+        }
+    }
+    void DelaySlot(uint32_t pc, uint32_t target) override {
+        if (g_frameNo >= g_callFrom && g_frameNo <= g_callTo && target < 0x400) {
+            auto &p = saturn->masterSH2.GetProbe();
+            std::printf("[%5u] branch to %08X at %08X r0=%08X r1=%08X r2=%08X r3=%08X r4=%08X\n", g_frameNo,
+                        target, pc, p.R(0), p.R(1), p.R(2), p.R(3), p.R(4));
+        }
+    }
+    void Exception(uint8_t vec, uint32_t oldPC, uint32_t, uint32_t, uint32_t newPC) override {
+        if (g_frameNo >= g_callFrom && g_frameNo <= g_callTo) {
+            auto &p = saturn->masterSH2.GetProbe();
+            std::printf("[%5u] exception %u at %08X -> %08X VBR=%08X SP=%08X\n", g_frameNo, vec, oldPC, newPC,
+                        p.VBR(), p.R(15));
         }
     }
     void Return(uint32_t target) override {
@@ -130,6 +220,33 @@ int main(int argc, char **argv) {
             pngPath = argv[i + 1];
         } else if (!std::strcmp(argv[i], "--calls")) {
             std::sscanf(argv[i + 1], "%u:%u", &g_callFrom, &g_callTo);
+        } else if (!std::strcmp(argv[i], "--input")) {
+            // frame:buttons:length[,frame:buttons:length...]
+            g_pad = true;
+            std::string list = argv[i + 1];
+            size_t pos = 0;
+            while (pos < list.size()) {
+                size_t end = list.find(',', pos);
+                if (end == std::string::npos) {
+                    end = list.size();
+                }
+                const std::string item = list.substr(pos, end - pos);
+                const size_t c1 = item.find(':'), c2 = item.rfind(':');
+                if (c1 != std::string::npos && c2 != c1) {
+                    g_presses.push_back({unsigned(std::stoul(item.substr(0, c1))),
+                                         unsigned(std::stoul(item.substr(c2 + 1))),
+                                         ParseButtons(item.substr(c1 + 1, c2 - c1 - 1))});
+                }
+                pos = end + 1;
+            }
+        } else if (!std::strcmp(argv[i], "--watchw")) {
+            g_watch = uint32_t(std::stoul(argv[i + 1], nullptr, 16));
+        } else if (!std::strcmp(argv[i], "--shots")) {
+            // prefix:every - saves a PNG every `every` frames
+            std::string v = argv[i + 1];
+            const size_t c = v.rfind(':');
+            g_shotPrefix = v.substr(0, c);
+            g_shotEvery = unsigned(std::stoul(v.substr(c + 1)));
         } else if (!std::strcmp(argv[i], "--pad")) {
             g_pad = std::atoi(argv[i + 1]) != 0;
         } else if (!std::strcmp(argv[i], "--events")) {
@@ -170,6 +287,7 @@ int main(int argc, char **argv) {
     }
 
     if (g_pad) {
+        saturn->SMPC.GetPeripheralPort1().SetPeripheralReportCallback({nullptr, PadReport});
         saturn->SMPC.GetPeripheralPort1().ConnectControlPad();
     }
     saturn->Reset(true);
@@ -190,6 +308,8 @@ int main(int argc, char **argv) {
         if (g_events) {
             saturn->EnableDebugTracing(true);
             saturn->CDBlock.UseTracer(&cdlog);
+            static SCULog scuLog;
+            saturn->SCU.UseTracer(&scuLog);
         }
         CallLog calllog;
         calllog.saturn = saturn.get();
@@ -197,15 +317,47 @@ int main(int argc, char **argv) {
             saturn->EnableDebugTracing(true);
             saturn->masterSH2.UseTracer(&calllog);
         }
+        if (g_watch) {
+            saturn->EnableDebugTracing(true);
+            saturn->masterSH2.AddWatchpoint(g_watch, ymir::debug::WatchpointFlags::Write);
+            saturn->slaveSH2.AddWatchpoint(g_watch, ymir::debug::WatchpointFlags::Write);
+            auto *sat = saturn.get();
+            static ymir::Saturn *s_sat;
+            s_sat = sat;
+            saturn->SetDebugBreakRaisedCallback({nullptr, [](const ymir::debug::DebugBreakInfo &info, void *) {
+                                                     auto &m = s_sat->masterSH2.GetProbe();
+                                                     std::printf("[%5u] write to %08X: master PC=%08X PR=%08X "
+                                                                 "R4=%08X\n",
+                                                                 g_frameNo, g_watch, m.PC(), m.PR(), m.R(4));
+                                                     (void)info;
+                                                     s_sat->masterSH2.RemoveWatchpoint(
+                                                         g_watch, ymir::debug::WatchpointFlags::Write);
+                                                     s_sat->slaveSH2.RemoveWatchpoint(
+                                                         g_watch, ymir::debug::WatchpointFlags::Write);
+                                                 }});
+        }
         uint32_t lastTraps = 0;
         for (unsigned f = 0; f < frames; f++) {
             g_frameNo = f;
             saturn->RunFrame();
+            if (g_watch) {
+                saturn->masterSH2.AddWatchpoint(g_watch, ymir::debug::WatchpointFlags::Write);
+                saturn->slaveSH2.AddWatchpoint(g_watch, ymir::debug::WatchpointFlags::Write);
+            }
+            if (g_shotEvery && (f + 1) % g_shotEvery == 0) {
+                char name[32];
+                std::snprintf(name, sizeof(name), "-%05u.png", f + 1);
+                SavePNG(g_shotPrefix + name);
+            }
             if (g_events) {
                 auto &mp = saturn->masterSH2.GetProbe();
                 auto &sp = saturn->slaveSH2.GetProbe();
-                std::printf("[%5u] master PC=%08X PR=%08X | slave PC=%08X PR=%08X\n", f, mp.PC(), mp.PR(), sp.PC(),
-                            sp.PR());
+                std::printf("[%5u] master PC=%08X PR=%08X | slave PC=%08X PR=%08X | regs", f, mp.PC(), mp.PR(),
+                            sp.PC(), sp.PR());
+                for (int r = 0; r < 16; r++) {
+                    std::printf(" %08X", mp.R(r));
+                }
+                std::printf("\n");
                 const uint32_t traps = saturn->mainBus.Peek<uint32_t>(0x06000D00);
                 if (traps != lastTraps) {
                     std::printf("[%5u] trap records %u -> %u, master PC=%08X\n", f, lastTraps, traps,
