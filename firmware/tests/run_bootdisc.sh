@@ -4,7 +4,7 @@
 # Usage: run_bootdisc.sh <fwrun> <titan-ipl.bin> <bootdisc.iso>
 set -eu
 fwrun=$1 ipl=$2 disc=$3
-out=$("$fwrun" "$ipl" --disc "$disc" --frames 300 --peek 06003F00:9 --peek 06000CF0:3 --peek 06000D00:9)
+out=$("$fwrun" "$ipl" --disc "$disc" --frames 300 --peek 06003F00:13 --peek 06000CF0:3 --peek 06000D00:9)
 echo "$out"
 results=$(echo "$out" | sed -n 's/^06003F00: //p')
 faults=$(echo "$out" | sed -n 's/^06000CF0: //p')
@@ -20,8 +20,13 @@ check "$6" 06002FFC "program started on the header's stack"
 check "$faults" "00000000 00000000 00000000" "no CPU faults"
 check "$7 $8" "00000000 00000000" "trapped calls return 0"
 check "$9" 00000000 "CD block disc-changed flag cleared at hand-off"
+shift 9
+check "$1" 00010001 "backup library reports the internal backup RAM"
+check "$2" 00000000 "backup library status, write, read and verify succeed"
+check "$3" 00000001 "backup library lists the saved file"
+check "$4" 00000001 "backup library reads back what was written"
 set -- $(echo "$out" | sed -n 's/^06000D00: //p')
 check "$1" 00000002 "two trap records"
 check "$2 $4 $5" "000005E4 00000011 00000022" "ROM trap record (address, arguments)"
-check "$6 $8 $9" "06000354 00000033 00000044" "RAM trap record (address, arguments)"
+check "$6 $8 $9" "06000360 00000033 00000044" "RAM trap record (address, arguments)"
 exit $fail

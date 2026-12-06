@@ -13,6 +13,8 @@
 // --pad 1 connects a control pad to port 1; --input also presses buttons on
 // it (S start, A B C X Y Z L R, U D < > directions) at the given frames.
 // --shots saves the screen every `every` frames as prefix-NNNNN.png.
+// --at address prints the arguments each time a firmware entry point runs.
+// --sectors fad:count prints the mode and subheader of disc sectors and exits.
 // --watchw address reports CPU writes to a longword (at most one per frame).
 // All of these show addresses and register values only, never code bytes.
 //
@@ -27,6 +29,7 @@
 // bytes from a game's code.
 
 #include <ymir/media/loader/loader.hpp>
+#include <ymir/sys/backup_ram.hpp>
 #include <ymir/sys/saturn.hpp>
 
 #include <stb_image_write.h> // implemented in vendor/stb
@@ -37,6 +40,7 @@
 #include <ymir/debug/watchpoint_defs.hpp>
 #include <ymir/hw/smpc/peripheral/peripheral_report.hpp>
 
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -106,6 +110,7 @@ struct Press {
 std::vector<Press> g_presses;
 std::string g_shotPrefix;
 uint32_t g_watch = 0;
+uint32_t g_sectorFad = 0, g_sectorCount = 0;
 unsigned g_shotEvery = 0;
 
 uint16_t ParseButtons(const std::string &text) {
@@ -167,6 +172,7 @@ struct SCULog : ymir::debug::ISCUTracer {
 };
 
 unsigned g_callFrom = ~0u, g_callTo = 0;
+uint32_t g_atPC = ~0u;
 
 // Logs call targets (addresses only) on the master SH-2 in a frame range.
 struct CallLog : ymir::debug::ISH2Tracer {
@@ -176,6 +182,14 @@ struct CallLog : ymir::debug::ISH2Tracer {
             auto &p = saturn->masterSH2.GetProbe();
             std::printf("[%5u] call %08X from %08X r4=%08X r5=%08X r6=%08X r7=%08X\n", g_frameNo, target, p.PC(),
                         p.R(4), p.R(5), p.R(6), p.R(7));
+        }
+    }
+    void ExecuteInstruction(uint32_t pc, uint16_t, bool) override {
+        // Firmware entry points only (pc < 0x80000), with their arguments.
+        if (pc == g_atPC && pc < 0x80000) {
+            auto &p = saturn->masterSH2.GetProbe();
+            std::printf("[%5u] at %08X r4=%08X r5=%08X r6=%08X r7=%08X PR=%08X\n", g_frameNo, pc, p.R(4), p.R(5),
+                        p.R(6), p.R(7), p.PR());
         }
     }
     void DelaySlot(uint32_t pc, uint32_t target) override {
@@ -239,6 +253,13 @@ int main(int argc, char **argv) {
                 }
                 pos = end + 1;
             }
+        } else if (!std::strcmp(argv[i], "--at")) {
+            g_atPC = uint32_t(std::stoul(argv[i + 1], nullptr, 16));
+            if (g_callFrom == ~0u) {
+                g_callFrom = 0x7FFFFFFF; // attach the tracer without logging calls
+            }
+        } else if (!std::strcmp(argv[i], "--sectors")) {
+            std::sscanf(argv[i + 1], "%x:%u", &g_sectorFad, &g_sectorCount);
         } else if (!std::strcmp(argv[i], "--watchw")) {
             g_watch = uint32_t(std::stoul(argv[i + 1], nullptr, 16));
         } else if (!std::strcmp(argv[i], "--shots")) {
@@ -273,6 +294,12 @@ int main(int argc, char **argv) {
     auto saturn = std::make_unique<ymir::Saturn>();
     saturn->LoadIPL(std::span<uint8_t, ymir::sys::kIPLSize>(ipl.data(), ipl.size()));
     saturn->VDP.SetSoftwareRenderCallback({nullptr, OnFrame});
+    {
+        // A blank internal backup RAM, as a new Titan profile has.
+        ymir::bup::BackupMemory bram;
+        bram.CreateInMemory(ymir::bup::BackupMemorySize::_256Kbit);
+        saturn->mem.SetInternalBackupRAM(std::move(bram));
+    }
 
     if (!discPath.empty()) {
         ymir::media::Disc disc;
@@ -281,6 +308,21 @@ int main(int argc, char **argv) {
             })) {
             std::fprintf(stderr, "could not load disc %s\n", discPath.c_str());
             return 1;
+        }
+        if (g_sectorCount) {
+            // Sector headers only (mode and subheader), never user data.
+            std::array<uint8_t, 2352> buf{};
+            for (uint32_t i = 0; i < g_sectorCount; i++) {
+                const uint32_t fad = g_sectorFad + i;
+                const auto *t = disc.sessions[0].FindTrack(fad);
+                if (!t || !t->ReadSector(fad, buf)) {
+                    std::printf("sector %06X: unreadable\n", fad);
+                    continue;
+                }
+                std::printf("sector %06X: mode %u subheader %02X %02X %02X %02X\n", fad, buf[15], buf[16], buf[17],
+                            buf[18], buf[19]);
+            }
+            return 0;
         }
         saturn->LoadDisc(std::move(disc));
         saturn->CloseTray();

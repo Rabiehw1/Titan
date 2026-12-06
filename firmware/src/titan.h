@@ -37,8 +37,8 @@
 #define BIOS_SETSCUIM       0x06000340u /* -> set SCU interrupt mask */
 #define BIOS_CHGSCUIM       0x06000344u /* -> change SCU interrupt mask */
 #define BIOS_SCUIM          0x06000348u /* current SCU interrupt mask */
-#define BIOS_BUP_VECTOR     0x06000354u /* backup library (step 4) */
-#define BIOS_BUP_LIBRARY    0x06000358u
+#define BIOS_BUP_VECTOR     0x06000354u /* -> backup library function table */
+#define BIOS_BUP_LIBRARY    0x06000358u /* -> backup library initialize */
 #define BIOS_DEFAULT_HDLR   0x0600083Cu /* "do nothing" handler (rte) */
 #define BIOS_PRIORITY_TABLE 0x06000A80u /* 32 entries: SR<<16 | SCU mask */
 #define BIOS_SEMAPHORES     0x06000B00u /* TAS.B semaphore bytes */
@@ -46,6 +46,7 @@
 /* Titan's private work area (its own layout, not an interface). */
 #define TITAN_SCU_HANDLERS  0x06000C00u /* 32 handler pointers */
 #define TITAN_VARS          0x06000C80u
+#define TITAN_BUP_TABLE     0x06000E40u /* backup library function table */
 #define TITAN_STACK_TOP     0x06002000u
 
 /* Where homebrew and games are loaded (libyaul's ip.x and yaul.x). */

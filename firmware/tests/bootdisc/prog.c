@@ -6,10 +6,58 @@
 /* [0] VBlank count  [1] main loop marker  [2] slave marker
  * [3] clock after SYS_CHGSYSCK  [4] IP marker  [5] SP at start
  * [6], [7] return values of the trapped calls (0)
- * [8] CD block HIRQ "disc changed" bit at start (0: cleared) */
+ * [8] CD block HIRQ "disc changed" bit at start (0: cleared)
+ * [9] backup library: internal device entry (device << 16 | partitions)
+ * [10] backup library results: status, write, read, verify (one byte each)
+ * [11] backup library: files listed by dir  [12] read-back matched (1) */
+
+
 
 typedef void (*fn_t)(void);
 #define BIOS_FN(addr) (*(void **)(addr))
+
+/* Backup library structures (libyaul bup.h; 4-byte device entries as games
+ * read them, see docs/titan-firmware.md). */
+struct bup_config {
+    uint16_t device, partitions;
+};
+struct bup_dir {
+    char filename[12];
+    char comment[11];
+    uint8_t language;
+    uint32_t date, data_size;
+    uint16_t block_size;
+};
+typedef int32_t (*bup_fn)();
+
+static void bup_test(void)
+{
+    static uint32_t lib[16], work[16];
+    struct bup_config devs[3];
+    ((void (*)(void *, void *, struct bup_config *))BIOS_FN(0x06000358))(lib, work, devs);
+    RESULTS[9] = ((uint32_t)devs[0].device << 16) | devs[0].partitions;
+    bup_fn *t = *(bup_fn **)0x06000354;
+    uint32_t st[6];
+    const int32_t s_status = t[3](0, 100, st);
+    uint8_t data[100], back[100];
+    for (int i = 0; i < 100; i++) {
+        data[i] = (uint8_t)(i * 7 + 3);
+        back[i] = 0;
+    }
+    struct bup_dir d = {.filename = "TITANTEST", .comment = "test", .language = 1, .date = 0, .data_size = 100};
+    const int32_t s_write = t[4](0, &d, data, 0);
+    const int32_t s_read = t[5](0, "TITANTEST", back);
+    const int32_t s_verify = t[8](0, "TITANTEST", data);
+    RESULTS[10] = ((uint32_t)(s_status & 0xFF) << 24) | ((uint32_t)(s_write & 0xFF) << 16) |
+                  ((uint32_t)(s_read & 0xFF) << 8) | (uint32_t)(s_verify & 0xFF);
+    struct bup_dir list[4];
+    RESULTS[11] = (uint32_t)t[7](0, "TITAN", 4, list);
+    uint32_t same = 1;
+    for (int i = 0; i < 100; i++) {
+        same &= back[i] == data[i];
+    }
+    RESULTS[12] = same;
+}
 
 static void vblank(void)
 {
@@ -50,7 +98,8 @@ void start(void)
     /* Calls through a low-ROM pointer and an unused BIOS RAM slot land in
      * the firmware's traps, which record them and return 0. */
     RESULTS[6] = ((uint32_t (*)(uint32_t, uint32_t)) * (volatile uint32_t *)0x000005E4)(0x11, 0x22);
-    RESULTS[7] = ((uint32_t (*)(uint32_t, uint32_t)) * (volatile uint32_t *)0x06000354)(0x33, 0x44);
+    RESULTS[7] = ((uint32_t (*)(uint32_t, uint32_t)) * (volatile uint32_t *)0x06000360)(0x33, 0x44);
+    bup_test();
 
     if (TEST_CLOCK) {
         ((void (*)(uint32_t))BIOS_FN(0x06000320))(1); /* SYS_CHGSYSCK: 352 */

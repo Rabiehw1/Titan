@@ -6,6 +6,7 @@
  */
 #include "titan.h"
 #include "debug.h"
+#include "bup.h"
 
 #define VECTORS_MASTER ((volatile uint32_t *)VEC_MASTER)
 #define VECTORS_SLAVE  ((volatile uint32_t *)VEC_SLAVE)
@@ -97,10 +98,17 @@ static handler_t sys_getuint(uint32_t vector)
 }
 
 /* SYS_SETSINT: set a CPU vector directly; the handler ends with rte.
- * Vectors 0x100 and up are the slave CPU's. 0 means the default handler. */
+ * Vectors 0x100 and up are the slave CPU's. 0 means the default handler:
+ * the SCU dispatch for master SCU vectors, "do nothing" otherwise. */
 static void sys_setsint(uint32_t vector, handler_t handler)
 {
-    const uint32_t value = handler ? (uint32_t)handler : BIOS_DEFAULT_HDLR;
+    uint32_t value = handler ? (uint32_t)handler : BIOS_DEFAULT_HDLR;
+    /* 0 on a master SCU vector puts back the firmware's SCU dispatch, so a
+     * handler set with SYS_SETUINT keeps working (Herc's Adventures sets
+     * one, then resets the CPU vector with 0, and waits for it to run). */
+    if (!handler && vector >= 0x40 && vector <= 0x5F) {
+        value = titan_scu_stubs[scu_index(vector)];
+    }
     if (vector >= 0x100) {
         if (vector - 0x100 < 0x100) {
             VECTORS_SLAVE[vector - 0x100] = value;
@@ -240,6 +248,7 @@ void titan_services_init(void)
     REG32(BIOS_SLAVE_ENTRY) = 0;
     REG32(BIOS_CD_PLAYER) = (uint32_t)sys_cd_player;
     REG32(BIOS_CHGUIPR) = (uint32_t)sys_chguipr;
+    titan_bup_setup();
     REG32(BIOS_SETUINT) = (uint32_t)sys_setuint;
     REG32(BIOS_GETUINT) = (uint32_t)sys_getuint;
     REG32(BIOS_SETSINT) = (uint32_t)sys_setsint;

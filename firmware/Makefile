@@ -15,7 +15,7 @@ CFLAGS := -m2 -mb -O2 -std=c11 -ffreestanding -fno-builtin -nostdlib -fno-pic \
 LDFLAGS := -m2 -mb -nostdlib -T link.ld -Wl,--gc-sections
 
 SRCS := src/start.S src/main.c src/services.c src/cd.c src/screen.c src/font.c \
-        src/debug.c src/lib.c
+        src/debug.c src/lib.c src/bup.c
 OBJS := $(patsubst src/%,$(BUILD)/%.o,$(SRCS))
 
 all: $(BUILD)/titan-ipl.bin
