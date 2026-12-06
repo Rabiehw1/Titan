@@ -175,7 +175,7 @@ struct D3D12Capture {
     uint32_t width = 0, height = 0;
     bool requested = false;
 
-    bool Init(std::string &error) {
+    bool Init(uint32_t scale, std::string &error) {
         if (FAILED(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))) {
             error = "no Direct3D 12 device";
             return false;
@@ -195,8 +195,8 @@ struct D3D12Capture {
         heap.Type = D3D12_HEAP_TYPE_DEFAULT;
         D3D12_RESOURCE_DESC td{};
         td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-        td.Width = ymir::vdp::kMaxResH;
-        td.Height = ymir::vdp::kMaxResV;
+        td.Width = ymir::vdp::kMaxResH * scale;
+        td.Height = ymir::vdp::kMaxResV * scale;
         td.DepthOrArraySize = 1;
         td.MipLevels = 1;
         td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -724,7 +724,7 @@ int main(int argc, char **argv) {
 #if YMIR_PLATFORM_HAS_DIRECT3D
     D3D12Capture capture;
     if (useHW) {
-        if (!capture.Init(error)) {
+        if (!capture.Init(scale, error)) {
             std::fprintf(stderr, "Direct3D 12: %s\n", error.c_str());
             return 1;
         }
@@ -734,6 +734,7 @@ int main(int argc, char **argv) {
             return 1;
         }
         test->VDP.SetDirect3D12FrameCopyRequestCallback({&capture, D3D12Capture::OnRequest});
+        test->VDP.ModifyEnhancements([&](ymir::vdp::config::Enhancements &e) { e.resolutionScale = scale; });
     }
 #else
     if (useHW) {
