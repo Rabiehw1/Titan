@@ -283,6 +283,8 @@ struct Direct3D12VDPRenderer::Impl {
         /// @brief Whether the FBRAM readback buffer has new content to copy. Set when the FBRAM download command is
         /// submitted.
         uint32 fbramReadbackCopyPending = false;
+        /// @brief Framebuffer whose contents are in the readback buffer (CPU reads only need the draw framebuffer).
+        uint8 fbramReadbackFB = 0;
         /// @brief Transparent mesh buffers from a loaded save state, uploaded by the next `VDP1UploadFBRAM` instead
         /// of clearing the mesh buffers. Indexing: [altField][fbIndex], as in the save state.
         std::array<std::array<std::array<uint8, kVDP1FBRAMSize>, 2>, 2> pendingMeshFBRAM{};
@@ -2171,8 +2173,10 @@ struct Direct3D12VDPRenderer::Impl {
         // Wait for it to complete
         computeFence.Wait(INFINITE, result.Value());
 
-        // Copy downloaded FBRAM
-        memcpy(vdpState.mem1.FBRAM.data(), vdp1.fbramDownloadBufferPtr, kVDP1FBRAMSize * 2);
+        // Copy the downloaded framebuffer
+        const uint8 fb = vdp1.fbramReadbackFB;
+        memcpy(vdpState.mem1.FBRAM[fb].data(),
+               static_cast<const uint8 *>(vdp1.fbramDownloadBufferPtr) + kVDP1FBRAMSize * fb, kVDP1FBRAMSize);
     }
 
     /// @brief Downloads all four FBRAM-sized buffers (main, deinterlace alternate field, main and alternate
@@ -2207,7 +2211,7 @@ struct Direct3D12VDPRenderer::Impl {
         static constexpr size_t kFrameSize = kVDP1FBRAMSize * 2;
         savedMeshFBRAMValid = false;
         if (!enhancements.transparentMeshes) {
-            VDP1SyncFB();
+            VDP1SyncBothFB();
             return;
         }
         const uint8 *data = VDP1DownloadAllFBRAM();
@@ -2215,6 +2219,8 @@ struct Direct3D12VDPRenderer::Impl {
             return;
         }
         memcpy(vdpState.mem1.FBRAM.data(), data, kFrameSize);
+        vdp1.fbramReadbackDirty = false;
+        vdp1.fbramReadbackFB = vdpState.fbIndex.draw;
         for (size_t alt = 0; alt < 2; ++alt) {
             for (size_t fb = 0; fb < 2; ++fb) {
                 memcpy(savedMeshFBRAM[alt][fb].data(), data + kFrameSize * (2 + alt) + kVDP1FBRAMSize * fb,
@@ -2557,18 +2563,33 @@ struct Direct3D12VDPRenderer::Impl {
 
     /// @brief Copies GPU-modified FBRAM to the readback buffer.
     void VDP1CopyFBRAMToReadback() {
-        if (!vdp1.fbramReadbackDirty) {
+        // The CPU reads the draw framebuffer, so only that one is downloaded
+        const uint8 fb = vdpState.fbIndex.draw;
+        if (!vdp1.fbramReadbackDirty && vdp1.fbramReadbackFB == fb) {
             return;
         }
         vdp1.fbramReadbackDirty = false;
         vdp1.fbramReadbackCopyPending = true;
+        vdp1.fbramReadbackFB = fb;
 
         // Download FBRAM
         barrierTracker.TransitionBuffer(vdp1.fbramBuffer.GetPointer(), D3D12_RESOURCE_STATE_COPY_SOURCE,
                                         D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_SOURCE);
         barrierTracker.Flush(cmdList);
-        cmdList->CopyBufferRegion(vdp1.fbramDownloadBuffer.GetPointer(), 0, vdp1.fbramBuffer.GetPointer(), 0,
-                                  kVDP1FBRAMSize * 2);
+        cmdList->CopyBufferRegion(vdp1.fbramDownloadBuffer.GetPointer(), kVDP1FBRAMSize * fb,
+                                  vdp1.fbramBuffer.GetPointer(), kVDP1FBRAMSize * fb, kVDP1FBRAMSize);
+    }
+
+    /// @brief Downloads both framebuffers into VDP1 FBRAM (save states, debugger).
+    void VDP1SyncBothFB() {
+        static constexpr size_t kFrameSize = kVDP1FBRAMSize * 2;
+        const uint8 *data = VDP1DownloadAllFBRAM();
+        if (data == nullptr) {
+            return;
+        }
+        memcpy(vdpState.mem1.FBRAM.data(), data, kFrameSize);
+        vdp1.fbramReadbackDirty = false;
+        vdp1.fbramReadbackFB = vdpState.fbIndex.draw;
     }
 
     void VDP1BeginFrame() {
@@ -4474,7 +4495,7 @@ struct Direct3D12VDPRenderer::Impl {
         // If the frontend requested a VDP1 FBRAM sync via the debugger, do so now
         bool expect = true;
         if (vdp1.fbramDebugSyncRequest.compare_exchange_strong(expect, false)) {
-            VDP1DownloadFBRAM();
+            VDP1SyncBothFB();
         }
     }
 
