@@ -113,6 +113,29 @@ EmuEvent SwitchVDPRenderer(bool verbose) {
                 break;
             }
 #endif
+#if YMIR_PLATFORM_HAS_VULKAN
+            case gfx::Backend::Vulkan: //
+            {
+                if (auto *vkCtx = gfxCtx.As<gfx::VulkanGraphicsContext>()) {
+                    auto deviceInfo = vkCtx->GetVDPRendererDeviceInfo();
+                    if (!deviceInfo) {
+                        ctx.DisplayMessage("This GPU lacks Vulkan features the hardware VDP renderer needs");
+                        break;
+                    }
+                    auto result = vdp.UseVulkanRenderer(*deviceInfo);
+                    if (result) {
+                        ctx.screen.frameReadyEvent.Set(); // unblock main thread in case video sync is enabled
+                        notifySuccess("Vulkan renderer initialized successfully");
+                        return;
+                    }
+                    ctx.DisplayMessage(fmt::format("Failed to create Vulkan VDP renderer: {}", result.Error().message));
+                } else {
+                    // This should never happen
+                    ctx.DisplayMessage("An unexpected error occured trying to access the Vulkan graphics context");
+                }
+                break;
+            }
+#endif
             case gfx::Backend::SDLRenderer:
                 // Silently revert to software renderer
                 break;

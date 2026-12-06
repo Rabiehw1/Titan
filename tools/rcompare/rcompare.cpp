@@ -11,6 +11,9 @@
 //   --deinterlace 1       enable the deinterlace enhancement on both
 //   --reference sw        compare two software renderers (checks that the two
 //                         machines stay in step; needs no GPU)
+//   --reference vk        test the Vulkan renderer instead of Direct3D 12
+//   --vkdevice N          Vulkan physical device index (default: first discrete
+//                         GPU, else the first device)
 //
 // Writes <out>/report.txt (summary), <out>/frames.csv (differing pixels per
 // frame) and, for mismatching frames, <out>/NNNNN-sw.png, -hw.png and
@@ -34,6 +37,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -46,6 +50,11 @@
     #include <windows.h>
     #include <wrl/client.h>
 using Microsoft::WRL::ComPtr;
+#endif
+
+#if YMIR_PLATFORM_HAS_VULKAN
+    #include <ymir/gpu/vulkan/vulkan_api.hpp>
+    #include <mutex>
 #endif
 
 namespace {
@@ -288,6 +297,294 @@ struct D3D12Capture {
 };
 #endif
 
+#if YMIR_PLATFORM_HAS_VULKAN
+// -----------------------------------------------------------------------------
+// Vulkan capture: the renderer copies the finished frame into `target`, which is
+// then copied into a host-visible buffer.
+
+    #if VK_HEADER_VERSION >= 301
+using RcVkDynamicLoader = vk::detail::DynamicLoader;
+    #else
+using RcVkDynamicLoader = vk::DynamicLoader;
+    #endif
+
+struct VulkanCapture {
+    RcVkDynamicLoader loader;
+    vk::Instance instance;
+    vk::PhysicalDevice physicalDevice;
+    vk::Device device;
+    uint32_t queueFamily = 0;
+    vk::Queue queue;
+    std::mutex queueMutex;
+    vk::Image target;
+    vk::DeviceMemory targetMemory;
+    vk::Buffer readback;
+    vk::DeviceMemory readbackMemory;
+    void *readbackPtr = nullptr;
+    vk::CommandPool pool;
+    vk::CommandBuffer cmd;
+    vk::Fence fence;
+
+    vk::Semaphore timeline;
+    uint64_t timelineValue = 0;
+    uint32_t width = 0, height = 0;
+    bool requested = false;
+
+    ~VulkanCapture() {
+        if (device) {
+            (void)device.waitIdle();
+            device.destroyFence(fence);
+            device.destroyCommandPool(pool);
+            device.destroyBuffer(readback);
+            device.freeMemory(readbackMemory);
+            device.destroyImage(target);
+            device.freeMemory(targetMemory);
+            device.destroy();
+        }
+        if (instance) {
+            instance.destroy();
+        }
+    }
+
+    std::optional<uint32_t> FindMemory(uint32_t bits, vk::MemoryPropertyFlags flags) {
+        const auto props = physicalDevice.getMemoryProperties();
+        for (uint32_t i = 0; i < props.memoryTypeCount; i++) {
+            if ((bits & (1u << i)) && (props.memoryTypes[i].propertyFlags & flags) == flags) {
+                return i;
+            }
+        }
+        return std::nullopt;
+    }
+
+    bool Init(int deviceIndex, std::string &error) {
+        VULKAN_HPP_DEFAULT_DISPATCHER.init(loader.getProcAddress<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr"));
+        const vk::ApplicationInfo app{
+            .pApplicationName = "titan-rcompare",
+            .apiVersion = VK_API_VERSION_1_2,
+        };
+        auto [ir, inst] = vk::createInstance(vk::InstanceCreateInfo{.pApplicationInfo = &app});
+        if (ir != vk::Result::eSuccess) {
+            error = "could not create instance: " + vk::to_string(ir);
+            return false;
+        }
+        instance = inst;
+        VULKAN_HPP_DEFAULT_DISPATCHER.init(instance);
+
+        auto [er, devices] = instance.enumeratePhysicalDevices();
+        if (er != vk::Result::eSuccess || devices.empty()) {
+            error = "no Vulkan devices";
+            return false;
+        }
+        for (size_t i = 0; i < devices.size(); i++) {
+            const auto p = devices[i].getProperties();
+            std::fprintf(stderr, "vulkan device %zu: %s\n", i, p.deviceName.data());
+        }
+        if (deviceIndex >= 0 && size_t(deviceIndex) < devices.size()) {
+            physicalDevice = devices[deviceIndex];
+        } else {
+            physicalDevice = devices[0];
+            for (auto &d : devices) {
+                if (d.getProperties().deviceType == vk::PhysicalDeviceType::eDiscreteGpu) {
+                    physicalDevice = d;
+                    break;
+                }
+            }
+        }
+        const auto props = physicalDevice.getProperties();
+        std::fprintf(stderr, "using vulkan device: %s\n", props.deviceName.data());
+
+        const auto families = physicalDevice.getQueueFamilyProperties();
+        bool found = false;
+        for (uint32_t i = 0; i < families.size(); i++) {
+            if (families[i].queueFlags & vk::QueueFlagBits::eCompute) {
+                queueFamily = i;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            error = "no compute queue";
+            return false;
+        }
+
+        const float priority = 1.0f;
+        const vk::DeviceQueueCreateInfo queueInfo{
+            .queueFamilyIndex = queueFamily,
+            .queueCount = 1,
+            .pQueuePriorities = &priority,
+        };
+        vk::PhysicalDeviceVulkan12Features features12{.scalarBlockLayout = VK_TRUE, .timelineSemaphore = VK_TRUE};
+        vk::PhysicalDeviceFeatures2 features{.pNext = &features12};
+        features.features.shaderStorageImageExtendedFormats = VK_TRUE;
+        features.features.shaderInt64 = physicalDevice.getFeatures().shaderInt64;
+        const char *extensions[] = {VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME};
+        const vk::DeviceCreateInfo deviceInfo{
+            .pNext = &features,
+            .queueCreateInfoCount = 1,
+            .pQueueCreateInfos = &queueInfo,
+            .enabledExtensionCount = 1,
+            .ppEnabledExtensionNames = extensions,
+        };
+        auto [dr, dev] = physicalDevice.createDevice(deviceInfo);
+        if (dr != vk::Result::eSuccess) {
+            error = "could not create device: " + vk::to_string(dr);
+            return false;
+        }
+        device = dev;
+        VULKAN_HPP_DEFAULT_DISPATCHER.init(device);
+        queue = device.getQueue(queueFamily, 0);
+
+        // Target image
+        const vk::ImageCreateInfo imageInfo{
+            .imageType = vk::ImageType::e2D,
+            .format = vk::Format::eR8G8B8A8Unorm,
+            .extent = {ymir::vdp::kMaxResH, ymir::vdp::kMaxResV, 1},
+            .mipLevels = 1,
+            .arrayLayers = 1,
+            .samples = vk::SampleCountFlagBits::e1,
+            .tiling = vk::ImageTiling::eOptimal,
+            .usage = vk::ImageUsageFlagBits::eTransferSrc | vk::ImageUsageFlagBits::eTransferDst |
+                     vk::ImageUsageFlagBits::eSampled,
+            .initialLayout = vk::ImageLayout::eUndefined,
+        };
+        target = device.createImage(imageInfo).value;
+        const auto imageReq = device.getImageMemoryRequirements(target);
+        targetMemory =
+            device
+                .allocateMemory({.allocationSize = imageReq.size,
+                                 .memoryTypeIndex = *FindMemory(imageReq.memoryTypeBits,
+                                                                vk::MemoryPropertyFlagBits::eDeviceLocal)})
+                .value;
+        (void)device.bindImageMemory(target, targetMemory, 0);
+
+        // Readback buffer
+        const vk::DeviceSize size = vk::DeviceSize(ymir::vdp::kMaxResH) * ymir::vdp::kMaxResV * 4;
+        readback = device.createBuffer({.size = size, .usage = vk::BufferUsageFlagBits::eTransferDst}).value;
+        const auto bufferReq = device.getBufferMemoryRequirements(readback);
+        const auto hostType =
+            FindMemory(bufferReq.memoryTypeBits,
+                       vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
+        if (!hostType) {
+            error = "no host-visible memory";
+            return false;
+        }
+        readbackMemory = device.allocateMemory({.allocationSize = bufferReq.size, .memoryTypeIndex = *hostType}).value;
+        (void)device.bindBufferMemory(readback, readbackMemory, 0);
+        readbackPtr = device.mapMemory(readbackMemory, 0, VK_WHOLE_SIZE).value;
+
+        pool = device.createCommandPool({.flags = vk::CommandPoolCreateFlagBits::eResetCommandBuffer,
+                                         .queueFamilyIndex = queueFamily})
+                   .value;
+        cmd = device
+                  .allocateCommandBuffers(
+                      {.commandPool = pool, .level = vk::CommandBufferLevel::ePrimary, .commandBufferCount = 1})
+                  .value[0];
+        fence = device.createFence({}).value;
+
+        // Move the target image to the layout the renderer expects it in
+        (void)cmd.begin(vk::CommandBufferBeginInfo{.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        const vk::ImageMemoryBarrier barrier{
+            .dstAccessMask = vk::AccessFlagBits::eTransferWrite | vk::AccessFlagBits::eTransferRead,
+            .oldLayout = vk::ImageLayout::eUndefined,
+            .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = target,
+            .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1},
+        };
+        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eTransfer, {}, {}, {},
+                            barrier);
+        (void)cmd.end();
+        Submit();
+        return true;
+    }
+
+    void Submit() {
+        {
+            std::unique_lock lock{queueMutex};
+            (void)queue.submit(vk::SubmitInfo{.commandBufferCount = 1, .pCommandBuffers = &cmd}, fence);
+        }
+        (void)device.waitForFences(fence, VK_TRUE, UINT64_MAX);
+        (void)device.resetFences(fence);
+    }
+
+    ymir::vdp::VulkanRendererDeviceInfo DeviceInfo() {
+        return {
+            .physicalDevice = physicalDevice,
+            .device = device,
+            .queueFamilyIndex = queueFamily,
+            .queue = queue,
+            .queueMutex = &queueMutex,
+        };
+    }
+
+    static vk::Image OnRequest(vk::Semaphore sem, uint64_t value, uint32_t w, uint32_t h, void *ctx) {
+        auto &self = *static_cast<VulkanCapture *>(ctx);
+        self.timeline = sem;
+        self.timelineValue = value;
+        self.width = w;
+        self.height = h;
+        self.requested = true;
+        return self.target;
+    }
+
+    bool Fetch(Frame &out) {
+        if (!requested) {
+            return false;
+        }
+        requested = false;
+        const vk::SemaphoreWaitInfo waitInfo{
+            .semaphoreCount = 1,
+            .pSemaphores = &timeline,
+            .pValues = &timelineValue,
+        };
+        if (device.waitSemaphores(waitInfo, UINT64_MAX) != vk::Result::eSuccess) {
+            return false;
+        }
+        (void)cmd.reset();
+        (void)cmd.begin(vk::CommandBufferBeginInfo{.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        const vk::BufferImageCopy region{
+            .bufferOffset = 0,
+            .bufferRowLength = width,
+            .bufferImageHeight = height,
+            .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+            .imageOffset = {0, 0, 0},
+            .imageExtent = {width, height, 1},
+        };
+        const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+        vk::ImageMemoryBarrier layout{
+            .srcAccessMask = vk::AccessFlagBits::eShaderRead,
+            .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+            .oldLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+            .newLayout = vk::ImageLayout::eTransferSrcOptimal,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = target,
+            .subresourceRange = range,
+        };
+        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eTransfer, {}, {}, {},
+                            layout);
+        cmd.copyImageToBuffer(target, vk::ImageLayout::eTransferSrcOptimal, readback, region);
+        std::swap(layout.oldLayout, layout.newLayout);
+        std::swap(layout.srcAccessMask, layout.dstAccessMask);
+        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eAllCommands, {}, {}, {},
+                            layout);
+        const vk::MemoryBarrier toHost{.srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+                                       .dstAccessMask = vk::AccessFlagBits::eHostRead};
+        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eHost, {}, toHost, {},
+                            {});
+        (void)cmd.end();
+        Submit();
+        out.width = width;
+        out.height = height;
+        out.pixels.resize(size_t(width) * height);
+        std::memcpy(out.pixels.data(), readbackPtr, out.pixels.size() * 4);
+        out.fresh = true;
+        return true;
+    }
+};
+#endif
+
 // -----------------------------------------------------------------------------
 // Machines
 
@@ -326,6 +623,7 @@ std::unique_ptr<ymir::Saturn> MakeSaturn(std::span<uint8_t, ymir::sys::kIPLSize>
 
 int main(int argc, char **argv) {
     std::string iplPath, discPath, outDir = "rcompare-out", reference = "hw";
+    int vkDevice = -1;
     unsigned frames = 3600, maxShots = 20;
     bool mesh = false, deinterlace = false;
     for (int i = 1; i + 1 < argc; i += 2) {
@@ -345,7 +643,9 @@ int main(int argc, char **argv) {
         } else if (a == "--deinterlace") {
             deinterlace = v != "0";
         } else if (a == "--reference") {
-            reference = v == "sw" ? "sw" : "hw";
+            reference = v == "sw" ? "sw" : v == "vk" ? "vk" : "hw";
+        } else if (a == "--vkdevice") {
+            vkDevice = std::stoi(v);
         } else if (a == "--input") {
             size_t pos = 0;
             while (pos < v.size()) {
@@ -387,7 +687,28 @@ int main(int argc, char **argv) {
 
     Frame refFrame, testFrame;
     ref->VDP.SetSoftwareRenderCallback({&refFrame, OnSoftwareFrame});
+    const bool useVK = reference == "vk";
     const bool useHW = reference == "hw";
+#if YMIR_PLATFORM_HAS_VULKAN
+    VulkanCapture vkCapture;
+    if (useVK) {
+        if (!vkCapture.Init(vkDevice, error)) {
+            std::fprintf(stderr, "Vulkan: %s\n", error.c_str());
+            return 1;
+        }
+        auto result = test->VDP.UseVulkanRenderer(vkCapture.DeviceInfo());
+        if (!result) {
+            std::fprintf(stderr, "Vulkan renderer: %s\n", result.Error().message.c_str());
+            return 1;
+        }
+        test->VDP.SetVulkanFrameCopyRequestCallback({&vkCapture, VulkanCapture::OnRequest});
+    }
+#else
+    if (useVK) {
+        std::fprintf(stderr, "this build has no Vulkan renderer\n");
+        return 1;
+    }
+#endif
 #if YMIR_PLATFORM_HAS_DIRECT3D
     D3D12Capture capture;
     if (useHW) {
@@ -408,7 +729,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 #endif
-    if (!useHW) {
+    if (!useHW && !useVK) {
         test->VDP.SetSoftwareRenderCallback({&testFrame, OnSoftwareFrame});
     }
 
@@ -425,6 +746,11 @@ int main(int argc, char **argv) {
 #if YMIR_PLATFORM_HAS_DIRECT3D
         if (useHW) {
             capture.Fetch(testFrame);
+        }
+#endif
+#if YMIR_PLATFORM_HAS_VULKAN
+        if (useVK) {
+            vkCapture.Fetch(testFrame);
         }
 #endif
         if (!refFrame.fresh || !testFrame.fresh) {
@@ -473,7 +799,7 @@ int main(int argc, char **argv) {
                   "disc: %s\nrenderer under test: %s\nframes run: %u\nframes compared: %u\n"
                   "frames differing: %u\nsize mismatches: %u\nfirst differing frame: %s\n"
                   "worst frame: %u (%llu pixels)\npictures saved: %u\n",
-                  discPath.c_str(), useHW ? "Direct3D 12" : "software (self-check)", frames, compared, differing,
+                  discPath.c_str(), useHW ? "Direct3D 12" : useVK ? "Vulkan" : "software (self-check)", frames, compared, differing,
                   sizeMismatch, firstDiff == ~0u ? "none" : std::to_string(firstDiff).c_str(), worstFrame,
                   (unsigned long long)worstCount, shots);
     report << text;

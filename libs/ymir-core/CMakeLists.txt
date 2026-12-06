@@ -419,6 +419,17 @@ if (Vulkan_FOUND)
             src/ymir/gpu/vulkan/vulkan_memory.cpp
             src/ymir/gpu/vulkan/vulkan_swap_chain.cpp
             src/ymir/gpu/vulkan/vulkan_synchronization.cpp
+
+            src/ymir/hw/vdp/renderer/vdp_renderer_hw_vulkan.cpp
+
+            src/ymir/hw/vdp/renderer/vulkan/vk_compute.hpp
+            src/ymir/hw/vdp/renderer/vulkan/vk_dev_log.hpp
+            src/ymir/hw/vdp/renderer/vulkan/vk_upload_buffer.hpp
+    )
+    target_sources(ymir-core
+        PUBLIC
+            include/ymir/hw/vdp/renderer/vdp_renderer_hw_vulkan.hpp
+            include/ymir/hw/vdp/renderer/vdp_renderer_hw_vulkan_callbacks.hpp
     )
 endif ()
 
@@ -496,6 +507,8 @@ foreach (SHADER_SRC ${COMPUTE_SHADER_SOURCES})
         VARIANT ${_variant}
         MACROS ${_macros}
         INCLUDE_PATHS "${SHADER_INPUT_DIR}/include"
+        # Vulkan renderer bindings: tN -> N, uN -> 32+N, b0 -> uniform buffer at 0; D3D-compatible memory layouts
+        SPIRV_FLAGS -fvk-u-shift 32 0 -fvk-use-dx-layout
     )
     list(APPEND COMPILED_SHADERS ${SHADER_BINARY_FILES})
     list(APPEND COMPILED_SHADERS_SOURCE_PATHS ${_shader_src_path})

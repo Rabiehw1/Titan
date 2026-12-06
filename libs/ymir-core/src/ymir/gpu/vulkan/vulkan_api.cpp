@@ -30,7 +30,7 @@ vk::UniqueInstance CreateInstance(std::span<const char *const> instanceExtension
         .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
         .pEngineName = "ymir",
         .engineVersion = VK_MAKE_VERSION(1, 0, 0),
-        .apiVersion = VK_API_VERSION_1_1,
+        .apiVersion = VK_API_VERSION_1_2,
     };
 
     const vk::InstanceCreateInfo instanceInfo = {

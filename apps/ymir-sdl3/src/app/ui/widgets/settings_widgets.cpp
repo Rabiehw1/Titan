@@ -167,13 +167,6 @@ namespace settings::video {
         bool isSoftwareRendered = false;
         // SDL uses the software VDP renderer backend
         isSoftwareRendered |= videoSettings.graphicsBackend == gfx::Backend::SDLRenderer;
-#if YMIR_PLATFORM_HAS_VULKAN
-        {
-            // Vulkan uses the software VDP renderer backend
-            const bool isVulkanRenderer = videoSettings.graphicsBackend == gfx::Backend::Vulkan;
-            isSoftwareRendered |= isVulkanRenderer;
-        }
-#endif
         bool hwAccel = videoSettings.useHardwareAcceleration;
         if (isSoftwareRendered) {
             ImGui::BeginDisabled();

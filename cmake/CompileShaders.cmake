@@ -446,6 +446,7 @@ function(_shader_make_compile_spirv_command)
     set(multiValueArgs
         INCLUDE_PATHS
         MACROS
+        SPIRV_FLAGS
     )
     cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
@@ -467,6 +468,7 @@ function(_shader_make_compile_spirv_command)
                 -E "${ARG_ENTRYPOINT}"
                 -spirv
                 ${_compile_flags}
+                ${ARG_SPIRV_FLAGS}
                 ${_include_paths_args}
                 ${_macro_args}
                 "-DVK_BINDING(b,s)=vk::binding(b,s)"
@@ -622,6 +624,7 @@ function(compile_shader)
     set(multiValueArgs
         INCLUDE_PATHS
         MACROS
+        SPIRV_FLAGS
     )
     cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
@@ -705,6 +708,7 @@ function(compile_shader)
         PROFILE ${ARG_PROFILE}
         INCLUDE_PATHS ${ARG_INCLUDE_PATHS}
         MACROS ${ARG_MACROS}
+        SPIRV_FLAGS ${ARG_SPIRV_FLAGS}
         ${_fwd_INCLUDE_REFLECTION}
     )
     if (_spirv_compile_command)

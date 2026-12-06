@@ -2,6 +2,10 @@
 
 #include "gfx_context.hpp"
 
+#include <ymir/hw/vdp/renderer/vdp_renderer_hw_vulkan_callbacks.hpp>
+
+#include <optional>
+
 namespace app::gfx {
 
 struct VulkanGraphicsContextSpec;
@@ -51,6 +55,17 @@ public:
     util::ValueResult<size_t> DownloadDisplayOutputTexture(void *buffer, size_t size) override;
 
     util::VoidResult<> SetPresentMode(PresentMode mode) override;
+
+    /// @brief Retrieves the device objects for the Vulkan VDP renderer, if the device supports it.
+    std::optional<ymir::vdp::VulkanRendererDeviceInfo> GetVDPRendererDeviceInfo();
+
+    /// @brief Returns the next display output image for the Vulkan VDP renderer to copy a finished frame into.
+    /// @param[in] semaphore the renderer's timeline semaphore
+    /// @param[in] value the value signaled when the copy is done
+    /// @param[in] width the display width
+    /// @param[in] height the display height
+    /// @return the image, in the shader-read layout
+    vk::Image GetNextDisplayOutputTexture(vk::Semaphore semaphore, uint64 value, uint32 width, uint32 height);
     util::ValueResult<PresentResult> Present() override;
 
 private:

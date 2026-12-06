@@ -12,6 +12,9 @@
 #if YMIR_PLATFORM_HAS_DIRECT3D
     #include "renderer/vdp_renderer_hw_d3d12_callbacks.hpp"
 #endif
+#if YMIR_PLATFORM_HAS_VULKAN
+    #include "renderer/vdp_renderer_hw_vulkan_callbacks.hpp"
+#endif
 
 #include "vdp_devlog.hpp"
 
@@ -170,6 +173,26 @@ public:
     }
 #endif
 
+#if YMIR_PLATFORM_HAS_VULKAN
+    /// @brief Switches to the Vulkan renderer.
+    /// @param[in] info the Vulkan device and queue to render with
+    /// @return a pointer to the renderer, or an error message if it failed to instantiate
+    util::PointerResult<VulkanVDPRenderer> UseVulkanRenderer(const VulkanRendererDeviceInfo &info) {
+        return UseRenderer<VulkanVDPRenderer>(m_state, vdp2DebugRenderOptions, vdp2AccessPatternsConfig, info);
+    }
+
+    /// @brief Configures the Vulkan renderer frame request callback to use whenever the Vulkan renderer is in use.
+    ///
+    /// @param[in] callback the callback to register
+    void SetVulkanFrameCopyRequestCallback(CBVulkanFrameCopyRequestCallback callback) {
+        if (auto *hwRenderer = m_renderer->As<VDPRendererType::Vulkan>()) {
+            hwRenderer->HwCallbacks.FrameCopyRequest = callback;
+        } else {
+            m_vulkanRendererCallbacks.FrameCopyRequest = callback;
+        }
+    }
+#endif
+
     /// @brief Retrieves the enhancements configured for this VDP instance.
     /// @return the current enhancements configuration
     const config::Enhancements &GetEnhancements() const {
@@ -310,6 +333,11 @@ private:
             m_d3d12RendererCallbacks = hwRenderer->HwCallbacks;
         }
 #endif
+#if YMIR_PLATFORM_HAS_VULKAN
+        if (VulkanVDPRenderer *hwRenderer = m_renderer->As<VDPRendererType::Vulkan>()) {
+            m_vulkanRendererCallbacks = hwRenderer->HwCallbacks;
+        }
+#endif
 
         renderer->Callbacks = callbacks;
         if constexpr (std::is_same_v<T, SoftwareVDPRenderer>) {
@@ -317,6 +345,10 @@ private:
 #if YMIR_PLATFORM_HAS_DIRECT3D
         } else if constexpr (std::is_same_v<T, Direct3D12VDPRenderer>) {
             renderer->HwCallbacks = m_d3d12RendererCallbacks;
+#endif
+#if YMIR_PLATFORM_HAS_VULKAN
+        } else if constexpr (std::is_same_v<T, VulkanVDPRenderer>) {
+            renderer->HwCallbacks = m_vulkanRendererCallbacks;
 #endif
         }
         renderer->ConfigureEnhancements(m_enhancements);
@@ -357,6 +389,9 @@ private:
 
 #if YMIR_PLATFORM_HAS_DIRECT3D
     Direct3D12RendererCallbacks m_d3d12RendererCallbacks;
+#endif
+#if YMIR_PLATFORM_HAS_VULKAN
+    VulkanRendererCallbacks m_vulkanRendererCallbacks;
 #endif
 
     // -------------------------------------------------------------------------

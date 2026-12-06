@@ -51,6 +51,21 @@ void GraphicsService::RegisterHardwareRendererCallbacks(ymir::vdp::VDP &vdp) {
              return graphicsContext->GetNextDisplayOutputTexture(fence, fenceValue, width, height);
          }});
 #endif
+#if YMIR_PLATFORM_HAS_VULKAN
+    vdp.SetVulkanFrameCopyRequestCallback(
+        {this, [](vk::Semaphore semaphore, uint64 value, uint32 width, uint32 height, void *ctx) -> vk::Image {
+             auto &graphicsService = *static_cast<GraphicsService *>(ctx);
+             SharedContext &sharedCtx = graphicsService.m_context;
+             if (sharedCtx.screen.videoSync) {
+                 sharedCtx.screen.frameReadyEvent.Set();
+             }
+             auto *graphicsContext = graphicsService.GetGraphicsContext().As<VulkanGraphicsContext>();
+             if (graphicsContext == nullptr) {
+                 return nullptr;
+             }
+             return graphicsContext->GetNextDisplayOutputTexture(semaphore, value, width, height);
+         }});
+#endif
 }
 
 util::VoidResult<> GraphicsService::InitGraphicsContext(const GraphicsContextSpec &spec, PresentMode presentMode) {

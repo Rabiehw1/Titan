@@ -36,7 +36,7 @@ void VideoSettingsView::Display() {
     ImGui::TextColored(
         imguiData->colors.notice,
         "Hardware acceleration is currently in development. You may encounter bugs, glitches and performance issues.\n"
-        "Only Direct3D12 is supported at the moment. Other backends will be supported in the future.");
+        "Supported with the Direct3D12 and Vulkan backends (Vulkan is a test build).");
 
     // -----------------------------------------------------------------------------------------------------------------
 

@@ -12,6 +12,11 @@
 
 #include <ymir/gpu/shaders/gpu_shaders.hpp>
 
+#include <ymir/hw/vdp/vdp_defs.hpp>
+
+#include <atomic>
+#include <mutex>
+
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 
@@ -121,6 +126,51 @@ struct VulkanGraphicsContext::Impl {
     vk::Queue presentQueue;
     vk::Queue renderQueue;
     vk::Queue transferQueue;
+
+    /// @brief Family index of the render queue (the `*QueueFamilyIndex` members above hold queue indices).
+    uint32 renderFamily = 0;
+
+    /// @brief Guards submissions to the render queue (and presentation, which may use the same queue), which the VDP
+    /// renderer shares from the emulator thread.
+    std::mutex queueMutex;
+
+    /// @brief Whether the device has what the Vulkan VDP renderer needs.
+    bool vdpRendererSupported = false;
+
+    vk::Result SubmitRender(const vk::SubmitInfo &info) {
+        std::unique_lock lock{queueMutex};
+        return renderQueue.submit(info, {});
+    }
+
+    struct DisplayFrameContext {
+        TextureID textureID;
+        vk::UniqueBuffer readbackBuffer;
+        vk::UniqueDeviceMemory readbackMemory;
+        void *readbackPtr = nullptr;
+        size_t readbackSize = 0;
+        /// @brief Main semaphore tick of the last copy into the readback buffer.
+        uint64 readbackTick = 0;
+
+        uint32 width = 0;
+        uint32 height = 0;
+
+        std::atomic<VkSemaphore> computeSemaphore{VK_NULL_HANDLE}; // VDP renderer semaphore to wait on
+        std::atomic<uint64> computeValue{0};                       // Value to wait for
+        std::atomic<uint64> graphicsTick{0}; // Main semaphore tick after which graphics no longer uses the image
+        uint64 lastComputeValue = 0;
+    };
+    std::array<DisplayFrameContext, kFrameCount + 1> displayFrames;
+
+    static constexpr size_t kInvalidFrameIndex = -1;
+
+    // Index of next display frame for the VDP compute renderer to draw into
+    size_t computeDisplayFrame = 0;
+
+    // Index of the display frame containing the latest rendered graphics
+    size_t graphicsDisplayFrame = kInvalidFrameIndex;
+
+    // Display frame acquired in the current graphics frame, if any
+    size_t acquiredDisplayFrame = kInvalidFrameIndex;
 
     // Timeline tick-value of the current submit that is being worked on
     uint64 mainSemaphoreTick = 1;
@@ -257,17 +307,31 @@ struct VulkanGraphicsContext::Impl {
         // Create Device
         vk::DeviceCreateInfo deviceInfo = {};
 
-        static const char *deviceExtensions[] = {
+        std::vector<const char *> deviceExtensions{
 #if defined(__APPLE__)
             "VK_KHR_portability_subset",
 #endif
             VK_KHR_SWAPCHAIN_EXTENSION_NAME,
             VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME,
         };
-        deviceInfo.ppEnabledExtensionNames = deviceExtensions;
-        deviceInfo.enabledExtensionCount = std::size(deviceExtensions);
 
-        vk::StructureChain<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceTimelineSemaphoreFeatures>
+        // The VDP renderer needs push descriptors, scalar block layout, 64-bit integers and R8/R16 storage images
+        bool hasPushDescriptor = false;
+        if (auto [result, props] = physicalDevice.enumerateDeviceExtensionProperties(); result == vk::Result::eSuccess) {
+            for (const auto &ext : props) {
+                if (std::strcmp(ext.extensionName.data(), VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME) == 0) {
+                    hasPushDescriptor = true;
+                }
+            }
+        }
+        if (hasPushDescriptor) {
+            deviceExtensions.push_back(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+        }
+        deviceInfo.ppEnabledExtensionNames = deviceExtensions.data();
+        deviceInfo.enabledExtensionCount = static_cast<uint32>(deviceExtensions.size());
+
+        vk::StructureChain<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceTimelineSemaphoreFeatures,
+                           vk::PhysicalDeviceScalarBlockLayoutFeatures>
             deviceFeatureChain = {};
 
         auto &deviceFeatures = deviceFeatureChain.get<vk::PhysicalDeviceFeatures2>().features;
@@ -275,6 +339,21 @@ struct VulkanGraphicsContext::Impl {
         // Enable timeline semaphores
         auto &deviceTimelineFeatures = deviceFeatureChain.get<vk::PhysicalDeviceTimelineSemaphoreFeatures>();
         deviceTimelineFeatures.timelineSemaphore = VK_TRUE;
+
+        // Features for the VDP renderer, where supported
+        {
+            const auto supported = physicalDevice.getFeatures2<vk::PhysicalDeviceFeatures2,
+                                                               vk::PhysicalDeviceScalarBlockLayoutFeatures>();
+            const auto &base = supported.get<vk::PhysicalDeviceFeatures2>().features;
+            const bool scalarBlockLayout =
+                supported.get<vk::PhysicalDeviceScalarBlockLayoutFeatures>().scalarBlockLayout;
+            deviceFeatures.shaderInt64 = base.shaderInt64;
+            deviceFeatures.shaderStorageImageExtendedFormats = base.shaderStorageImageExtendedFormats;
+            deviceFeatureChain.get<vk::PhysicalDeviceScalarBlockLayoutFeatures>().scalarBlockLayout =
+                scalarBlockLayout;
+            vdpRendererSupported = hasPushDescriptor && scalarBlockLayout && base.shaderInt64 &&
+                                   base.shaderStorageImageExtendedFormats;
+        }
 
         deviceInfo.pNext = &deviceFeatureChain.get();
 
@@ -306,6 +385,7 @@ struct VulkanGraphicsContext::Impl {
         VULKAN_HPP_DEFAULT_DISPATCHER.init(device.get());
 
         // Main queues
+        renderFamily = bestRenderQueueFamilyIndex.value_or(0);
         presentQueue = bestPresentQueueFamilyIndex.has_value()
                            ? device->getQueue(bestPresentQueueFamilyIndex.value(), presentQueueFamilyIndex)
                            : vk::Queue{};
@@ -659,13 +739,18 @@ struct VulkanGraphicsContext::Impl {
                 },
             };
 
-            if (auto submitResult = renderQueue.submit(submitInfoChain.get(), {});
+            if (auto submitResult = SubmitRender(submitInfoChain.get());
                 submitResult != vk::Result::eSuccess) {
                 return util::ErrorMessage{
                     fmt::format("Error submitting command buffer to render queue: {}", vk::to_string(submitResult))};
             }
 
             currFrame.waitTick = mainSemaphoreTick++;
+        }
+
+        // Display output frames for the VDP renderer
+        if (auto result = CreateDisplayFrames(); !result) {
+            return result;
         }
 
 #ifdef __linux__
@@ -683,6 +768,18 @@ struct VulkanGraphicsContext::Impl {
     }
 
     void Shutdown() {
+        if (device) {
+            std::unique_lock lock{queueMutex};
+            (void)device->waitIdle();
+        }
+        for (DisplayFrameContext &frameCtx : displayFrames) {
+            frameCtx.readbackPtr = nullptr;
+            frameCtx.readbackMemory.reset();
+            frameCtx.readbackBuffer.reset();
+            frameCtx.computeSemaphore.store(VK_NULL_HANDLE, std::memory_order_release);
+            frameCtx.computeValue.store(0, std::memory_order_release);
+            frameCtx.graphicsTick.store(0, std::memory_order_release);
+        }
         streamBuffers.clear();
         DeletePendingTextures(true);
         textures.clear();
@@ -949,14 +1046,24 @@ struct VulkanGraphicsContext::Impl {
             },
         };
 
-        if (auto submitResult = renderQueue.submit(SubmitInfoChain.get(), {}); submitResult != vk::Result::eSuccess) {
+        if (auto submitResult = SubmitRender(SubmitInfoChain.get()); submitResult != vk::Result::eSuccess) {
             return util::ErrorMessage{
                 fmt::format("Error submitting command buffer to render queue: {}", vk::to_string(submitResult))};
         }
 
         currFrame.submitTick = mainSemaphoreTick++;
 
-        if (!swapchain->Present()) {
+        if (acquiredDisplayFrame != kInvalidFrameIndex) {
+            displayFrames[acquiredDisplayFrame].graphicsTick.store(currFrame.submitTick, std::memory_order_release);
+            acquiredDisplayFrame = kInvalidFrameIndex;
+        }
+
+        bool presented;
+        {
+            std::unique_lock lock{queueMutex};
+            presented = swapchain->Present();
+        }
+        if (!presented) {
             return util::ErrorMessage{"Error presenting frame"};
         }
 
@@ -1188,7 +1295,7 @@ struct VulkanGraphicsContext::Impl {
             },
         };
 
-        if (auto submitResult = renderQueue.submit(submitInfoChain.get(), {}); submitResult != vk::Result::eSuccess) {
+        if (auto submitResult = SubmitRender(submitInfoChain.get()); submitResult != vk::Result::eSuccess) {
             return util::ErrorMessage{
                 fmt::format("Error submitting command buffer to render queue: {}", vk::to_string(submitResult))};
         }
@@ -1432,7 +1539,7 @@ struct VulkanGraphicsContext::Impl {
             },
         };
 
-        if (auto submitResult = renderQueue.submit(submitInfoChain.get(), {}); submitResult != vk::Result::eSuccess) {
+        if (auto submitResult = SubmitRender(submitInfoChain.get()); submitResult != vk::Result::eSuccess) {
             return util::ErrorMessage{
                 fmt::format("Error submitting command buffer to render queue: {}", vk::to_string(submitResult))};
         }
@@ -1865,7 +1972,7 @@ struct VulkanGraphicsContext::Impl {
             },
         };
 
-        if (auto submitResult = renderQueue.submit(submitInfoChain.get(), {}); submitResult != vk::Result::eSuccess) {
+        if (auto submitResult = SubmitRender(submitInfoChain.get()); submitResult != vk::Result::eSuccess) {
             return util::ErrorMessage{
                 fmt::format("Error submitting command buffer to render queue: {}", vk::to_string(submitResult))};
         }
@@ -1935,6 +2042,285 @@ struct VulkanGraphicsContext::Impl {
         }
 
         return {};
+    }
+
+    // -------------------------------------------------------------------------
+    // Display output frames (Vulkan VDP renderer)
+
+    util::VoidResult<> CreateDisplayFrames() {
+        for (size_t n = 0; n < displayFrames.size(); n++) {
+            DisplayFrameContext &frameCtx = displayFrames[n];
+
+            const Texture2DSpec spec{
+                .width = ymir::vdp::kMaxResH,
+                .height = ymir::vdp::kMaxResV,
+                .format = PixelFormat::R8G8B8A8_UNORM,
+                .access = TextureAccess::Static,
+                .filterMode = TextureFilterMode::Nearest,
+                .name = fmt::format("[Ymir-GCtx] Display output #{}", n),
+            };
+            auto textureResult = CreateTexture(spec);
+            if (!textureResult) {
+                return util::ErrorMessage{
+                    fmt::format("Failed to create display output #{} texture: {}", n, textureResult.Error().message)};
+            }
+            frameCtx.textureID = texIDMgr.GetNextTextureID();
+            textures[frameCtx.textureID] = std::move(textureResult.Value());
+
+            // Readback buffer for screenshots
+            frameCtx.readbackSize = size_t(ymir::vdp::kMaxResH) * ymir::vdp::kMaxResV * 4;
+            const vk::BufferCreateInfo bufferInfo{
+                .size = frameCtx.readbackSize,
+                .usage = vk::BufferUsageFlagBits::eTransferDst,
+                .sharingMode = vk::SharingMode::eExclusive,
+            };
+            if (auto createResult = device->createBufferUnique(bufferInfo);
+                createResult.result == vk::Result::eSuccess) {
+                frameCtx.readbackBuffer = std::move(createResult.value);
+            } else {
+                return util::ErrorMessage{
+                    fmt::format("Could not create display readback buffer: {}", vk::to_string(createResult.result))};
+            }
+            if (auto commitResult =
+                    CommitBufferHeap(device.get(), physicalDevice, std::to_array({frameCtx.readbackBuffer.get()}),
+                                     vk::MemoryPropertyFlagBits::eHostVisible |
+                                         vk::MemoryPropertyFlagBits::eHostCoherent);
+                commitResult.HasValue()) {
+                frameCtx.readbackMemory = std::move(commitResult.Value());
+            } else {
+                return commitResult.Error();
+            }
+            if (auto mapResult = device->mapMemory(frameCtx.readbackMemory.get(), 0, vk::WholeSize);
+                mapResult.result == vk::Result::eSuccess) {
+                frameCtx.readbackPtr = mapResult.value;
+            } else {
+                return util::ErrorMessage{
+                    fmt::format("Could not map display readback buffer: {}", vk::to_string(mapResult.result))};
+            }
+        }
+        computeDisplayFrame = 0;
+        graphicsDisplayFrame = kInvalidFrameIndex;
+        acquiredDisplayFrame = kInvalidFrameIndex;
+        return {};
+    }
+
+    uint64 GetCompletedMainTick() {
+        if (auto getResult = device->getSemaphoreCounterValue(mainSemaphore.get());
+            getResult.result == vk::Result::eSuccess) {
+            return getResult.value;
+        }
+        return 0;
+    }
+
+    size_t GetDisplayFrameIndexForCompute() {
+        const DisplayFrameContext &currFrameCtx = displayFrames[computeDisplayFrame];
+        if (currFrameCtx.computeSemaphore.load(std::memory_order_acquire) == VK_NULL_HANDLE) {
+            // Never used by compute - context just initialized
+            return computeDisplayFrame;
+        }
+
+        // Go to next frame, skipping all frames taken by graphics right now.
+        // Reuse current frame if they're all taken. (This should never happen, but we implement it as a safeguard.)
+        const uint64 completedTick = GetCompletedMainTick();
+        size_t nextFrameIndex = (computeDisplayFrame + 1) % displayFrames.size();
+        while (true) {
+            if (nextFrameIndex == computeDisplayFrame) {
+                break;
+            }
+            if (completedTick >= displayFrames[nextFrameIndex].graphicsTick.load(std::memory_order_acquire)) {
+                break;
+            }
+            nextFrameIndex = (nextFrameIndex + 1) % displayFrames.size();
+        }
+        computeDisplayFrame = nextFrameIndex;
+        return computeDisplayFrame;
+    }
+
+    vk::Image GetNextDisplayOutputTexture(vk::Semaphore semaphore, uint64 value, uint32 width, uint32 height) {
+        const size_t nextIndex = GetDisplayFrameIndexForCompute();
+        DisplayFrameContext &frameCtx = displayFrames[nextIndex];
+
+        TextureInstance *texture = GetTexture(frameCtx.textureID);
+        if (texture == nullptr) {
+            return nullptr; // Shouldn't happen
+        }
+
+        frameCtx.width = width;
+        frameCtx.height = height;
+        frameCtx.computeValue.store(value, std::memory_order_release);
+        frameCtx.computeSemaphore.store(static_cast<VkSemaphore>(semaphore), std::memory_order_release);
+        return texture->image.get();
+    }
+
+    size_t GetDisplayFrameIndexForGraphics() {
+        uint64 maxComputeValue = graphicsDisplayFrame == kInvalidFrameIndex
+                                     ? 0
+                                     : displayFrames[graphicsDisplayFrame].computeValue.load(std::memory_order_acquire);
+
+        // Scan the whole array for the latest frame handed to compute that's ahead of the last frame returned
+        for (size_t i = 0; i < displayFrames.size(); ++i) {
+            const DisplayFrameContext &frameCtx = displayFrames[i];
+            if (frameCtx.computeSemaphore.load(std::memory_order_acquire) == VK_NULL_HANDLE) {
+                continue;
+            }
+            const uint64 value = frameCtx.computeValue.load(std::memory_order_acquire);
+            if (value > maxComputeValue) {
+                graphicsDisplayFrame = i;
+                maxComputeValue = value;
+            }
+        }
+        if (maxComputeValue == 0) {
+            return displayFrames.size();
+        }
+        return graphicsDisplayFrame;
+    }
+
+    std::optional<DisplayTextureSpec> AcquireCurrentDisplayOutputTexture() {
+        if (!swapchain->IsValid()) {
+            return std::nullopt;
+        }
+        const size_t frameIndex = GetDisplayFrameIndexForGraphics();
+        if (frameIndex >= displayFrames.size()) {
+            return std::nullopt;
+        }
+        DisplayFrameContext &frameCtx = displayFrames[frameIndex];
+        TextureInstance *texture = GetTexture(frameCtx.textureID);
+        if (texture == nullptr) {
+            return std::nullopt;
+        }
+
+        // Keep compute away from this image until this frame's graphics are done (set at Present)
+        frameCtx.graphicsTick.store(~uint64(0), std::memory_order_release);
+        acquiredDisplayFrame = frameIndex;
+
+        const uint64 computeValue = frameCtx.computeValue.load(std::memory_order_acquire);
+        const vk::Semaphore computeSemaphore = frameCtx.computeSemaphore.load(std::memory_order_acquire);
+        const bool changed = computeValue != frameCtx.lastComputeValue;
+        frameCtx.lastComputeValue = computeValue;
+        if (!changed) {
+            return DisplayTextureSpec{.id = frameCtx.textureID, .width = frameCtx.width, .height = frameCtx.height};
+        }
+
+        // Wait for the renderer's copy and keep a CPU-readable copy for screenshots, in a transient command buffer
+        // that the frame's main command buffer waits on
+        FrameContext &currFrame = GetCurrentFrameContext();
+        vk::CommandBuffer commandBuffer{};
+        const vk::CommandBufferAllocateInfo commandBufferInfo{
+            .commandPool = currFrame.commandPool.get(),
+            .level = vk::CommandBufferLevel::ePrimary,
+            .commandBufferCount = 1,
+        };
+        if (auto allocateResult = device->allocateCommandBuffersUnique(commandBufferInfo);
+            allocateResult.result == vk::Result::eSuccess) {
+            commandBuffer = currFrame.transcientCommandBuffers.emplace_back(std::move(allocateResult.value[0])).get();
+        } else {
+            return std::nullopt;
+        }
+        const vk::CommandBufferBeginInfo beginInfo{.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit};
+        if (commandBuffer.begin(beginInfo) != vk::Result::eSuccess) {
+            return std::nullopt;
+        }
+        const vk::ImageSubresourceRange range{
+            .aspectMask = vk::ImageAspectFlagBits::eColor,
+            .baseMipLevel = 0,
+            .levelCount = 1,
+            .baseArrayLayer = 0,
+            .layerCount = 1,
+        };
+        vk::ImageMemoryBarrier barrier{
+            .srcAccessMask = vk::AccessFlagBits::eShaderRead,
+            .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+            .oldLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+            .newLayout = vk::ImageLayout::eTransferSrcOptimal,
+            .srcQueueFamilyIndex = vk::QueueFamilyIgnored,
+            .dstQueueFamilyIndex = vk::QueueFamilyIgnored,
+            .image = texture->image.get(),
+            .subresourceRange = range,
+        };
+        commandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eTransfer,
+                                      {}, {}, {}, {barrier});
+        const vk::BufferImageCopy region{
+            .bufferOffset = 0,
+            .bufferRowLength = 0,
+            .bufferImageHeight = 0,
+            .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+            .imageOffset = {0, 0, 0},
+            .imageExtent = {ymir::vdp::kMaxResH, ymir::vdp::kMaxResV, 1},
+        };
+        commandBuffer.copyImageToBuffer(texture->image.get(), vk::ImageLayout::eTransferSrcOptimal,
+                                        frameCtx.readbackBuffer.get(), region);
+        std::swap(barrier.oldLayout, barrier.newLayout);
+        std::swap(barrier.srcAccessMask, barrier.dstAccessMask);
+        commandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eAllCommands,
+                                      {}, {}, {}, {barrier});
+        const vk::MemoryBarrier toHost{
+            .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+            .dstAccessMask = vk::AccessFlagBits::eHostRead,
+        };
+        commandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eHost, {},
+                                      {toHost}, {}, {});
+        if (commandBuffer.end() != vk::Result::eSuccess) {
+            return std::nullopt;
+        }
+
+        const vk::PipelineStageFlags waitStage = vk::PipelineStageFlagBits::eAllCommands;
+        const uint64 signalTick = mainSemaphoreTick;
+        const vk::StructureChain<vk::SubmitInfo, vk::TimelineSemaphoreSubmitInfo> submitInfoChain{
+            vk::SubmitInfo{
+                .waitSemaphoreCount = 1,
+                .pWaitSemaphores = &computeSemaphore,
+                .pWaitDstStageMask = &waitStage,
+                .commandBufferCount = 1,
+                .pCommandBuffers = &commandBuffer,
+                .signalSemaphoreCount = 1,
+                .pSignalSemaphores = &mainSemaphore.get(),
+            },
+            vk::TimelineSemaphoreSubmitInfo{
+                .waitSemaphoreValueCount = 1,
+                .pWaitSemaphoreValues = &computeValue,
+                .signalSemaphoreValueCount = 1,
+                .pSignalSemaphoreValues = &signalTick,
+            },
+        };
+        if (SubmitRender(submitInfoChain.get()) != vk::Result::eSuccess) {
+            return std::nullopt;
+        }
+        frameCtx.readbackTick = signalTick;
+        currFrame.waitTick = mainSemaphoreTick++;
+
+        return DisplayTextureSpec{.id = frameCtx.textureID, .width = frameCtx.width, .height = frameCtx.height};
+    }
+
+    void ResetDisplayOutputTextures() {
+        WaitForGPU();
+        for (DisplayFrameContext &frameCtx : displayFrames) {
+            frameCtx.computeSemaphore.store(VK_NULL_HANDLE, std::memory_order_release);
+            frameCtx.computeValue.store(0, std::memory_order_release);
+            frameCtx.graphicsTick.store(0, std::memory_order_release);
+            frameCtx.lastComputeValue = 0;
+            frameCtx.readbackTick = 0;
+        }
+        computeDisplayFrame = 0;
+        graphicsDisplayFrame = kInvalidFrameIndex;
+        acquiredDisplayFrame = kInvalidFrameIndex;
+    }
+
+    util::ValueResult<size_t> DownloadDisplayOutputTexture(void *buffer, size_t size) {
+        if (graphicsDisplayFrame == kInvalidFrameIndex) {
+            // Software renderer in use, or the hardware renderer never rendered a frame
+            return 0;
+        }
+        const DisplayFrameContext &frameCtx = displayFrames[graphicsDisplayFrame];
+        if (frameCtx.readbackTick == 0) {
+            return 0;
+        }
+        if (auto waitResult = WaitUntilSemaphoreValue(device.get(), mainSemaphore.get(), frameCtx.readbackTick);
+            waitResult.HasError()) {
+            return waitResult.Error();
+        }
+        const size_t copySize = std::min(size, frameCtx.readbackSize);
+        memcpy(buffer, frameCtx.readbackPtr, copySize);
+        return copySize;
     }
 
     FrameContext &GetCurrentFrameContext() {
@@ -2094,24 +2480,37 @@ util::VoidResult<> VulkanGraphicsContext::DrawTextureRotated(TextureID id, const
 }
 
 std::optional<DisplayTextureSpec> VulkanGraphicsContext::AcquireCurrentDisplayOutputTexture() {
-    // TODO: find and update index of the latest complete display output texture, emit transition to copy
-    // destination barrier and return its texture ID, width and height
-    return std::nullopt;
+    return m_impl->AcquireCurrentDisplayOutputTexture();
 }
 
 void VulkanGraphicsContext::ReleaseCurrentDisplayOutputTexture() {
-    // TODO: if the display texture was previously acquired, emit a transition to pixel shading barrier and mark as
-    // released
+    // Display textures stay in the shader-read layout; the image is released at Present
 }
 
 void VulkanGraphicsContext::ResetDisplayOutputTextures() {
-    // TODO: clear display texture state
+    m_impl->ResetDisplayOutputTextures();
 }
 
 util::ValueResult<size_t> VulkanGraphicsContext::DownloadDisplayOutputTexture(void *buffer, size_t size) {
-    // TODO: if using hardware renderer, copy latest display output texture to buffer and return number of bytes
-    // copied. Return 0 if using software renderer.
-    return util::ErrorMessage{"Unimplemented"};
+    return m_impl->DownloadDisplayOutputTexture(buffer, size);
+}
+
+std::optional<ymir::vdp::VulkanRendererDeviceInfo> VulkanGraphicsContext::GetVDPRendererDeviceInfo() {
+    if (!m_impl->vdpRendererSupported) {
+        return std::nullopt;
+    }
+    return ymir::vdp::VulkanRendererDeviceInfo{
+        .physicalDevice = m_impl->physicalDevice,
+        .device = m_impl->device.get(),
+        .queueFamilyIndex = m_impl->renderFamily,
+        .queue = m_impl->renderQueue,
+        .queueMutex = &m_impl->queueMutex,
+    };
+}
+
+vk::Image VulkanGraphicsContext::GetNextDisplayOutputTexture(vk::Semaphore semaphore, uint64 value, uint32 width,
+                                                             uint32 height) {
+    return m_impl->GetNextDisplayOutputTexture(semaphore, value, width, height);
 }
 
 util::VoidResult<> VulkanGraphicsContext::SetPresentMode(PresentMode mode) {
