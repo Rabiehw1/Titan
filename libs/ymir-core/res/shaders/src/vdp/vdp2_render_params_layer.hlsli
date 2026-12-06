@@ -49,6 +49,8 @@ struct NBGParams {
     uint vcellScrollDelay;
     uint vcellScrollRepeat;
     uint scrollYIncBase;
+    uint lineScrollBaseY;
+    uint lineScrollSetsPerUpdate;
 };
 
 struct RBGParams {

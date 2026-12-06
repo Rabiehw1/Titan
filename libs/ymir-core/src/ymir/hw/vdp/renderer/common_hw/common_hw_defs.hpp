@@ -666,6 +666,15 @@ struct NBGParams {
     // Base Y coordinate for vertical scroll increment calculations.
     // Only valid for NBG2 and NBG3.
     HLSLuint scrollYIncBase;
+
+    // Line (in VDP2 line numbering, before interlace doubling) at which these parameters were captured.
+    // lineScrollTableAddress holds the address of the line scroll entries used on that line.
+    // Only valid for NBG0 and NBG1.
+    HLSLuint lineScrollBaseY;
+
+    // Line scroll entry sets read per table update: 2 in double-density interlace, 1 otherwise.
+    // Only valid for NBG0 and NBG1.
+    HLSLuint lineScrollSetsPerUpdate;
 };
 
 /// @brief VDP2 RBG layer rendering parameters.

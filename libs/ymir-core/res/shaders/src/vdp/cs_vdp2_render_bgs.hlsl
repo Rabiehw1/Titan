@@ -800,6 +800,53 @@ uint4 FetchScrollBGPixel(const BaseBGParams params, uint2 scrollPos, uint2 pageS
     return FetchCharacterPixel(params, ch, dotPos, cellIndex);
 }
 
+// Like FetchScrollBGPixel, but takes the character from `charScrollPos` and the cell and dot from `scrollPos`: the
+// character pattern delay shows the previously fetched character with the current position's cell and dot (the
+// software renderer's VRAMFetcher::currChar).
+uint4 FetchScrollBGPixelDelayed(const BaseBGParams params, uint2 scrollPos, uint2 charScrollPos, uint2 pageShift,
+                                uint pageBaseAddresses[4]) {
+    const uint planeMask = 1u;
+
+    const bool twoWordChar = params.twoWordChar;
+    const uint cellSizeShift = params.cellSizeShift;
+    const uint pageSize = kPageSizes[cellSizeShift][twoWordChar ? 1 : 0];
+
+    // Current position: data access shift for its bank, then cell and dot
+    {
+        const uint2 planePos = (scrollPos >> (pageShift + 9)) & planeMask;
+        const uint bank = BitExtract(pageBaseAddresses[planePos.x | (planePos.y << 1)], 17, 2);
+        if (BitTest(params.vramDataOffset, bank)) {
+            scrollPos.x += 8;
+        }
+    }
+    const uint2 cellPos = (scrollPos >> 3) & cellSizeShift;
+    const uint cellIndex = cellPos.x + (cellPos.y << 1);
+    const uint2 dotPos = scrollPos & 7;
+
+    // Character position: page and character index
+    const uint2 planePos = (charScrollPos >> (pageShift + 9)) & planeMask;
+    const uint pageBaseAddress = pageBaseAddresses[planePos.x | (planePos.y << 1)];
+    const uint bank = BitExtract(pageBaseAddress, 17, 2);
+    if (BitTest(params.vramDataOffset, bank)) {
+        charScrollPos.x += 8;
+    }
+    const uint2 pagePos = (charScrollPos >> 9) & pageShift;
+    const uint page = pagePos.x + (pagePos.y << 1);
+    const uint pageAddress = pageBaseAddress + (page << pageSize);
+    // Same FXC workaround as in FetchScrollBGPixel
+    const uint2 baseCharPatPos = (charScrollPos >> 3) & 0x3F;
+    const uint2 charPatPos = cellSizeShift != 0 ? (baseCharPatPos >> 1) : baseCharPatPos;
+    const uint charIndex = charPatPos.x + (charPatPos.y << (6 - cellSizeShift));
+
+    Character ch;
+    if (twoWordChar != 0) {
+        ch = FetchTwoWordCharacter(params, pageAddress, charIndex);
+    } else {
+        ch = FetchOneWordCharacter(params, pageAddress, charIndex);
+    }
+    return FetchCharacterPixel(params, ch, dotPos, cellIndex);
+}
+
 uint4 FetchScrollNBGPixel(const BaseBGParams params, uint2 scrollPos, uint pageBaseAddresses[4]) {
     uint pbaResized[16];
     for (int i = 0; i < 4; i++) {
@@ -815,6 +862,59 @@ uint4 FetchScrollRBGPixel(const BaseBGParams params, uint2 scrollPos, uint2 page
 
 // ---------------------------------------------------------------------------------------------------------------------
 // NBG drawing
+
+// Address of the line scroll table entries used on VDP2 line `vdpLineY`, tracked from the entries used on
+// params.lineScrollBaseY (see the CPU side's LineScrollTracker). Lines before the base line assume the same table
+// layout.
+uint LineScrollEntriesAddress(const NBGParams params, int vdpLineY, uint tableInc) {
+    const int shift = int(params.lineScrollInterval);
+    const int updates = (vdpLineY >> shift) - (int(params.lineScrollBaseY) >> shift);
+    return params.lineScrollTableAddress + uint(updates * int(params.lineScrollSetsPerUpdate * tableInc));
+}
+
+// The last vertical cell scroll value the VDP2 fetched on the previous line of this layer, which a delayed vertical
+// cell scroll read uses for the first cell of the line (the software renderer's VRAMFetcher::lastVCellScroll).
+// The previous line's horizontal scroll and zoom come from the line scroll table like the current line's. Line 0
+// follows the last line of the previous frame, assumed to use the same parameters.
+uint PrevLineLastVCellScroll(const NBGParams params, uint vdpLineY) {
+    const int prevY = vdpLineY > 0 ? int(vdpLineY) - 1 : int(displayRes.y) - 1;
+
+    uint fracScrollX = params.scrollAmount.x;
+    uint scrollIncX = params.scrollInc.x;
+    if (params.lineScrollXEnable || params.lineZoomEnable) {
+        uint tableInc = 0;
+        uint zoomOffset = 0;
+        if (params.lineScrollXEnable) {
+            tableInc += 4;
+        }
+        if (params.lineScrollYEnable) {
+            tableInc += 4;
+        }
+        if (params.lineZoomEnable) {
+            zoomOffset = tableInc;
+            tableInc += 4;
+        }
+        const uint entries = LineScrollEntriesAddress(params, prevY, tableInc);
+        if (params.lineScrollXEnable) {
+            fracScrollX += BitExtract(ReadVRAM32(entries), 8, 19);
+        }
+        if (params.lineZoomEnable) {
+            scrollIncX = BitExtract(ReadVRAM32(entries + zoomOffset), 8, 11);
+        }
+    }
+
+    // One fetch at the start of the line, then one each time the cell changes, up to one cell past the display
+    const uint firstCell = fracScrollX >> 11u;
+    const uint lastCell = (fracScrollX + scrollIncX * displayRes.x) >> 11u;
+    uint changes = scrollIncX >= 0x800 ? displayRes.x : lastCell - firstCell;
+    // Repeat mode reads the first entry twice
+    const uint lastIndex = params.vcellScrollRepeat ? (changes > 0 ? changes - 1 : 0) : changes;
+
+    const uint vcellScrollTableAddress = BitExtract(g_commonParams.vcellScroll, 0, 19);
+    const uint vcellScrollInc = BitExtract(g_commonParams.vcellScroll, 19, 3) << 2u;
+    const uint address = vcellScrollTableAddress + lastIndex * vcellScrollInc + params.vcellScrollOffset;
+    return BitExtract(ReadVRAM32(address), 8, 19);
+}
 
 uint4 DrawNBG(uint2 pos, // pixel coordinates
               uint index // NBG index (0 to 3)
@@ -843,6 +943,10 @@ uint4 DrawNBG(uint2 pos, // pixel coordinates
     uint2 baseFracScroll = uint2(0, 0);
     uint2 scrollInc = params.scrollInc;
 
+    // VDP2 line number (before interlace doubling), as the CPU side counts lines for the line scroll table
+    const bool doubleDensity = interlaceMode == kInterlaceModeDoubleDensity;
+    const uint vdpLineY = (doubleDensity && (deinterlace || !exclusiveMonitor)) ? (pos.y >> 1u) : pos.y;
+
     // Apply line scroll table effects on NBG0 and NBG1 if enabled
     if (index <= 1 && (params.lineScrollXEnable || params.lineScrollYEnable || params.lineZoomEnable)) {
         const uint lineScrollTableAddress = params.lineScrollTableAddress;
@@ -852,7 +956,6 @@ uint4 DrawNBG(uint2 pos, // pixel coordinates
         const bool lineZoomEnable = params.lineZoomEnable;
 
         // Determine offsets for each entry and intervals between sets of entries
-        // TODO: make this relative to startY for games that change line scroll table flags mid-frame, if any
         const uint lineScrollXOffset = 0; // if present, it's always the first entry
         uint lineScrollYOffset = 0;
         uint lineZoomOffset = 0;
@@ -869,7 +972,11 @@ uint4 DrawNBG(uint2 pos, // pixel coordinates
             lineScrollTableInc += 4;
         }
 
-        const uint baseTableAddr = lineScrollTableAddress + (pos.y >> lineScrollIntervalShift) * lineScrollTableInc;
+        // The CPU side tracks the table as the VDP2 reads it (params.lineScrollTableAddress holds the entries used on
+        // line params.lineScrollBaseY); count the table updates between that line and this one. Updates happen on
+        // lines that are multiples of the interval, and read two sets of entries in double-density interlace.
+        // Line numbers here are VDP2 lines: undo the interlace doubling of pos.y.
+        const uint baseTableAddr = LineScrollEntriesAddress(params, int(vdpLineY), lineScrollTableInc);
         if (lineScrollXEnable) {
             const uint tableAddr = baseTableAddr + lineScrollXOffset;
             baseFracScroll.x = BitExtract(ReadVRAM32(tableAddr), 8, 19);
@@ -890,8 +997,12 @@ uint4 DrawNBG(uint2 pos, // pixel coordinates
         const bool vcellScrollDelay = params.vcellScrollDelay;
         const bool vcellScrollRepeat = params.vcellScrollRepeat;
 
-        const uint scrollX = baseFracScroll.x >> 8;
-        int offset = (pos.x + (scrollX & 7)) >> 3;
+        // Cells crossed since the start of the line, counted from the actual horizontal scroll position (scroll
+        // amount, line scroll and zoom), as the VDP2 fetches a new entry each time the cell changes
+        const uint fracScrollX0 = baseFracScroll.x + params.scrollAmount.x;
+        int offset = scrollInc.x >= 0x800
+                         ? int(pos.x)
+                         : int(((fracScrollX0 + scrollInc.x * pos.x) >> 11u) - (fracScrollX0 >> 11u));
         if (vcellScrollRepeat && offset > 0) {
             --offset;
         }
@@ -899,11 +1010,16 @@ uint4 DrawNBG(uint2 pos, // pixel coordinates
             --offset;
         }
 
-        // TODO: if offset == -1, read from the end of the previous line (or end of frame if at topmost row of cells)
-        const uint vcellScrollTableAddress = BitExtract(g_commonParams.vcellScroll, 0, 19);
-        const uint vcellScrollInc = BitExtract(g_commonParams.vcellScroll, 19, 3) << 2u;
-        const uint vcellAddress = vcellScrollTableAddress + offset * vcellScrollInc + vcellScrollOffset;
-        const uint vcellScrollY = BitExtract(ReadVRAM32(vcellAddress), 8, 19);
+        uint vcellScrollY;
+        if (offset < 0) {
+            // Delayed read for the first cell: the value fetched last on the previous line
+            vcellScrollY = PrevLineLastVCellScroll(params, vdpLineY);
+        } else {
+            const uint vcellScrollTableAddress = BitExtract(g_commonParams.vcellScroll, 0, 19);
+            const uint vcellScrollInc = BitExtract(g_commonParams.vcellScroll, 19, 3) << 2u;
+            const uint vcellAddress = vcellScrollTableAddress + offset * vcellScrollInc + vcellScrollOffset;
+            vcellScrollY = BitExtract(ReadVRAM32(vcellAddress), 8, 19);
+        }
         baseFracScroll.y += vcellScrollY;
     }
 
@@ -923,23 +1039,35 @@ uint4 DrawNBG(uint2 pos, // pixel coordinates
         const uint bank = BitExtract(pageBaseAddress, 17, 2);
         const bool charPatDelay = BitTest(params.base.charPatDelay, bank);
         if (charPatDelay) {
-            // Read previous character.
-            // If we're at the start of the line, read last character from previous line.
-            // If at the start of the screen, read last character in the screen.
-            if (pos.x >= 8 - (((baseFracScroll.x + params.scrollAmount.x) >> 8) & 7)) {
-                // Not at left edge of the screen - read character to the left
-                scrollPos.x -= 8;
-            } else {
-                // Left edge of the screen - read rightmost character from previous row
-                scrollPos.x += displayRes.x;
-                if (pos.y >= 8) {
-                    // Not at top edge of the screen - read previous row
-                    scrollPos.y -= 8;
+            // The VDP2 shows the character fetched before the current one. Characters are fetched in pixel order
+            // whenever the character under the pixel changes, so the previous one is the character under the last
+            // pixel before the current character's run of pixels began; for a run starting at the left edge, it is
+            // the last character fetched on the previous line (one past the right edge). 2x2 characters are fetched
+            // cell by cell: once a run moves from its left cell to its right cell, the current character shows.
+            const uint charShift = 3u + params.base.cellSizeShift;
+            const uint fracX0 = fracScrollPos.x - scrollInc.x * pos.x; // scroll position of the line's first pixel
+            const uint charStartX = (scrollPos.x >> charShift) << charShift;
+            uint runStart = 0;
+            if ((fracX0 >> 8u) < charStartX && scrollInc.x != 0) {
+                runStart = ((charStartX << 8u) - fracX0 + scrollInc.x - 1u) / scrollInc.x;
+            }
+            const uint runStartX = (fracX0 + scrollInc.x * runStart) >> 8u;
+            const bool fourCellChar = params.base.cellSizeShift != 0;
+            const bool currentShown =
+                fourCellChar && ((scrollPos.x >> 3u) & 1u) != 0 && ((runStartX >> 3u) & 1u) == 0;
+            if (!currentShown) {
+                uint2 charPos;
+                if (runStart > 0) {
+                    charPos = uint2((fracX0 + scrollInc.x * (runStart - 1u)) >> 8u, scrollPos.y);
                 } else {
-                    // At top edge of the screen - read last character read the previous screen
-                    // TODO: read character from the previous screen (store on CPU side)
-                    scrollPos.y += displayRes.y - 8;
+                    // Previous line (the last line of the previous frame for the first line), assuming the same scroll
+                    // parameters
+                    const uint prevFracY =
+                        pos.y > 0 ? fracScrollPos.y - scrollInc.y : fracScrollPos.y + scrollInc.y * (displayRes.y - 1u);
+                    charPos = uint2((fracX0 + scrollInc.x * displayRes.x) >> 8u, prevFracY >> 8u);
                 }
+                return FetchScrollBGPixelDelayed(params.base, scrollPos, charPos, params.base.pageShift,
+                                                 params.pageBaseAddresses);
             }
         }
         return FetchScrollNBGPixel(params.base, scrollPos, params.pageBaseAddresses);

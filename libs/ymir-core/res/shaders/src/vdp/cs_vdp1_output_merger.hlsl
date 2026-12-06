@@ -283,20 +283,77 @@ void Merge16(uint2 pos, uint field) {
 // ----------------------------------------------------------------------------
 // OIT (Half-Transparency)
 
+// Blends one fragment into the running color.
+uint4 BlendHalfTransparentFragment(uint4 finalColor, uint fragData) {
+    const uint4 fragColor = Uint16ToColor555(fragData);
+    if (finalColor.a != 0) {
+        finalColor.rgb = (finalColor.rgb + fragColor.rgb) >> 1u;
+    } else {
+        finalColor = fragColor;
+    }
+    return finalColor;
+}
+
+// Fragments a pixel can collect in registers; more go through HalfTransparentBlendUnbounded.
+static const uint kMaxLocalFragments = 32;
+
+// Upper bound on fragments blended into one pixel by the unbounded path, against corrupted lists.
+static const uint kMaxFragments = 4096;
+
+// Blends any number of fragments in the same order as the sorted path below (sequence number, then node index,
+// both descending) by selecting the next fragment with a pass over the list each time. Quadratic, but only used
+// when a pixel collects more fragments than fit in registers.
+uint HalfTransparentBlendUnbounded(uint baseColor, uint listHead) {
+    uint4 finalColor = Uint16ToColor555(baseColor);
+    uint prevSeq = 0x10000; // above any 16-bit sequence number
+    uint prevNode = 0xFFFFFFFF;
+    for (uint iter = 0; iter < kMaxFragments; ++iter) {
+        bool found = false;
+        uint bestSeq = 0;
+        uint bestNode = 0;
+        uint bestData = 0;
+        uint curr = listHead;
+        uint visited = 0;
+        while (curr != 0xFFFFFFFF && visited < kMaxFragments) {
+            const OITFragment frag = g_fragments[curr];
+            const uint seq = BitExtract(frag.data, 16, 16);
+            const bool afterPrev = seq < prevSeq || (seq == prevSeq && curr < prevNode);
+            const bool beforeBest = !found || seq > bestSeq || (seq == bestSeq && curr > bestNode);
+            if (afterPrev && beforeBest) {
+                found = true;
+                bestSeq = seq;
+                bestNode = curr;
+                bestData = frag.data;
+            }
+            curr = frag.next;
+            ++visited;
+        }
+        if (!found) {
+            break;
+        }
+        finalColor = BlendHalfTransparentFragment(finalColor, bestData);
+        prevSeq = bestSeq;
+        prevNode = bestNode;
+    }
+    return Color555ToUint16(finalColor);
+}
+
 uint HalfTransparentBlend(uint baseColor, uint listHead) {
     // Early exit if nothing was written to the pixel
     if (listHead == 0xFFFFFFFF) {
         return baseColor;
     }
 
-    // Collect fragments
-    // TODO: what if the cap is exceeded?
-    OITFragment frags[32];
+    // Collect fragments; a pixel with more than fit in registers takes the unbounded path
+    OITFragment frags[kMaxLocalFragments];
     uint count = 0;
     uint curr = listHead;
-    while (curr != 0xFFFFFFFF && count < 32) {
+    while (curr != 0xFFFFFFFF && count < kMaxLocalFragments) {
         frags[count++] = g_fragments[curr];
         curr = frags[count - 1].next;
+    }
+    if (curr != 0xFFFFFFFF) {
+        return HalfTransparentBlendUnbounded(baseColor, listHead);
     }
 
     // Sort by sequence number in descending order (latest to oldest)
@@ -313,12 +370,7 @@ uint HalfTransparentBlend(uint baseColor, uint listHead) {
     // Blend colors
     uint4 finalColor = Uint16ToColor555(baseColor);
     for (uint k = 0; k < count; ++k) {
-        uint4 fragColor = Uint16ToColor555(frags[k].data);
-        if (finalColor.a != 0) {
-            finalColor.rgb = (finalColor.rgb + fragColor.rgb) >> 1u;
-        } else {
-            finalColor = fragColor;
-        }
+        finalColor = BlendHalfTransparentFragment(finalColor, frags[k].data);
     }
 
     return Color555ToUint16(finalColor);
