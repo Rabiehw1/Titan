@@ -184,9 +184,7 @@ namespace settings::video {
         }
         widgets::ExplanationTooltip("Enables use of GPU compute shaders to accelerate VDP1 and VDP2 rendering.\n"
                                     "Greatly improves performance and enables additional enhancements.\n"
-                                    "\n"
-                                    "NOTE: Support for hardware acceleration is currently EXPERIMENTAL. You may "
-                                    "encounter bugs, stability and performance issues.");
+                                    "If the GPU fails, Titan switches back to the software renderer.");
         if (isSoftwareRendered) {
             widgets::ExplanationTooltip("Not supported with current graphics backend");
             ImGui::EndDisabled();
