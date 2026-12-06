@@ -8,6 +8,7 @@
 #define HIRQ_EHST 0x0080
 #define HIRQ_ESEL 0x0040
 #define HIRQ_EFLS 0x0200
+#define HIRQ_DCHG 0x0020
 
 #define TIMEOUT 0x400000u
 
@@ -167,4 +168,9 @@ int cd_read(uint32_t lba, uint32_t count, void *dst)
         done += n;
     }
     return 0;
+}
+
+void cd_handoff(void)
+{
+    REG16(CDB_HIRQ) = (uint16_t)~HIRQ_DCHG;
 }

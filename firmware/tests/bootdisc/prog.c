@@ -5,7 +5,8 @@
 #define RESULTS ((volatile uint32_t *)0x26003F00) /* uncached */
 /* [0] VBlank count  [1] main loop marker  [2] slave marker
  * [3] clock after SYS_CHGSYSCK  [4] IP marker  [5] SP at start
- * [6], [7] return values of the trapped calls (0) */
+ * [6], [7] return values of the trapped calls (0)
+ * [8] CD block HIRQ "disc changed" bit at start (0: cleared) */
 
 typedef void (*fn_t)(void);
 #define BIOS_FN(addr) (*(void **)(addr))
@@ -38,6 +39,7 @@ void start(void)
     uint32_t sp;
     __asm__ volatile("mov r15, %0" : "=r"(sp));
     RESULTS[5] = sp;
+    RESULTS[8] = *(volatile uint16_t *)0x25890008 & 0x0020;
 
 #ifndef TEST_CLOCK
 #define TEST_CLOCK 1

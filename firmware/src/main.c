@@ -208,6 +208,7 @@ static void boot_disc(void)
         VAR_STACK_S = stack_s ? stack_s : 0x06001E00u;
         log_value("start", IP_ADDRESS + 0x100);
         log_enable(0);
+        cd_handoff();
 
         /* Hand over with interrupts off and every SCU source masked; the
          * program sets up its own. */

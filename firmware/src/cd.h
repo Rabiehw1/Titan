@@ -21,5 +21,8 @@ int cd_status(void);
 int cd_authenticate(void);
 /* Reads `count` 2048-byte sectors starting at logical sector `lba` into
  * `dst`. Returns 0 on success. */
+/* Leaves the CD block for the program: clears the "disc changed" flag the
+ * drive raised when the disc went in, which the firmware has handled. */
+void cd_handoff(void);
 int cd_read(uint32_t lba, uint32_t count, void *dst);
 #endif

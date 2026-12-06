@@ -153,9 +153,13 @@ static void sys_chgsysck(uint32_t mode)
     sr_set(sr);
 }
 
-/* The audio CD player isn't written yet: restart the firmware instead. */
+/* The audio CD player isn't written yet. Programs also call this entry to
+ * leave to the BIOS (a boot that gives up). Record the caller in the trap
+ * records, then restart the firmware. */
 static void sys_cd_player(void)
 {
+    titan_trap_record(BIOS_CD_PLAYER, (uint32_t)__builtin_return_address(0), 0, 0);
+    REG32(UNCACHED(TITAN_VARS + 8)) = 0x52455354u; /* "REST": keep the records */
     titan_reboot();
 }
 
@@ -219,7 +223,12 @@ void titan_services_init(void)
      * 0x80-0xFF) point to traps, so a program calling one shows up in the
      * trap records. Left as data: the power-persistent bytes (0x210-0x22F)
      * and the slave entry (0x250); the services set below replace theirs. */
-    *TRAP_COUNT = 0;
+    /* Keep the records across a restart from the CD player entry, so the
+     * boot that gave up stays visible; clear them on a fresh start. */
+    if (REG32(UNCACHED(TITAN_VARS + 8)) != 0x52455354u) {
+        *TRAP_COUNT = 0;
+    }
+    REG32(UNCACHED(TITAN_VARS + 8)) = 0;
     for (unsigned v = 0x80; v < 0x100; v++) {
         const uint32_t addr = VEC_MASTER + v * 4;
         if ((addr >= BIOS_PERSISTENT && addr < BIOS_PERSISTENT + 0x20) || addr == BIOS_SLAVE_ENTRY) {

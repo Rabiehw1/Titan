@@ -2,7 +2,15 @@
 // core, for testing Titan's clean-room firmware.
 //
 // Usage: fwrun <ipl.bin> [--disc <image>] [--frames N] [--png out.png]
-//              [--peek address[:count]] ... [--trace lo:hi:count]
+//              [--peek address[:count]] ... [--trace lo:hi:count] [--events 1]
+//              [--calls from:to] [--pad 1]
+//
+// --events prints, per frame, both CPUs' PC and PR, the CD block commands and
+// responses, and any change in the firmware's trap record count.
+// --calls prints call targets, call sites, argument registers and return
+// values on the master SH-2 for frames from..to.
+// --pad 1 connects a control pad to port 1.
+// All of these show addresses and register values only, never code bytes.
 //
 // --trace steps the master SH-2 one instruction at a time until its PC is
 // in [lo, hi) (firmware addresses), then prints PC and registers for the
@@ -19,7 +27,11 @@
 
 #include <stb_image_write.h> // implemented in vendor/stb
 
+#include <ymir/debug/cdblock_tracer_base.hpp>
+#include <ymir/debug/sh2_tracer_base.hpp>
+
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <memory>
@@ -64,6 +76,40 @@ void PrintLog(ymir::Saturn &saturn) {
     }
 }
 
+unsigned g_frameNo = 0;
+
+bool g_events = false;
+
+struct CDLog : ymir::debug::ICDBlockTracer {
+    void ProcessCommand(uint16_t cr1, uint16_t cr2, uint16_t cr3, uint16_t cr4) override {
+        std::printf("[%5u] cd cmd %04X %04X %04X %04X\n", g_frameNo, cr1, cr2, cr3, cr4);
+    }
+    void ProcessCommandResponse(uint16_t cr1, uint16_t cr2, uint16_t cr3, uint16_t cr4) override {
+        std::printf("[%5u] cd rsp %04X %04X %04X %04X\n", g_frameNo, cr1, cr2, cr3, cr4);
+    }
+};
+
+bool g_pad = false;
+unsigned g_callFrom = ~0u, g_callTo = 0;
+
+// Logs call targets (addresses only) on the master SH-2 in a frame range.
+struct CallLog : ymir::debug::ISH2Tracer {
+    ymir::Saturn *saturn = nullptr;
+    void Call(uint32_t target) override {
+        if (g_frameNo >= g_callFrom && g_frameNo <= g_callTo) {
+            auto &p = saturn->masterSH2.GetProbe();
+            std::printf("[%5u] call %08X from %08X r4=%08X r5=%08X r6=%08X r7=%08X\n", g_frameNo, target, p.PC(),
+                        p.R(4), p.R(5), p.R(6), p.R(7));
+        }
+    }
+    void Return(uint32_t target) override {
+        if (g_frameNo >= g_callFrom && g_frameNo <= g_callTo) {
+            auto &p = saturn->masterSH2.GetProbe();
+            std::printf("[%5u] ret to %08X r0=%08X\n", g_frameNo, target, p.R(0));
+        }
+    }
+};
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -82,6 +128,12 @@ int main(int argc, char **argv) {
             frames = std::stoul(argv[i + 1]);
         } else if (!std::strcmp(argv[i], "--png")) {
             pngPath = argv[i + 1];
+        } else if (!std::strcmp(argv[i], "--calls")) {
+            std::sscanf(argv[i + 1], "%u:%u", &g_callFrom, &g_callTo);
+        } else if (!std::strcmp(argv[i], "--pad")) {
+            g_pad = std::atoi(argv[i + 1]) != 0;
+        } else if (!std::strcmp(argv[i], "--events")) {
+            g_events = std::atoi(argv[i + 1]) != 0;
         } else if (!std::strcmp(argv[i], "--trace")) {
             std::sscanf(argv[i + 1], "%x:%x:%u", &traceLo, &traceHi, &traceCount);
         } else if (!std::strcmp(argv[i], "--peek")) {
@@ -117,6 +169,9 @@ int main(int argc, char **argv) {
         saturn->CloseTray();
     }
 
+    if (g_pad) {
+        saturn->SMPC.GetPeripheralPort1().ConnectControlPad();
+    }
     saturn->Reset(true);
     if (traceCount > 0) {
         auto &p = saturn->masterSH2.GetProbe();
@@ -131,8 +186,33 @@ int main(int argc, char **argv) {
             saturn->StepMasterSH2();
         }
     } else {
+        CDLog cdlog;
+        if (g_events) {
+            saturn->EnableDebugTracing(true);
+            saturn->CDBlock.UseTracer(&cdlog);
+        }
+        CallLog calllog;
+        calllog.saturn = saturn.get();
+        if (g_callFrom != ~0u) {
+            saturn->EnableDebugTracing(true);
+            saturn->masterSH2.UseTracer(&calllog);
+        }
+        uint32_t lastTraps = 0;
         for (unsigned f = 0; f < frames; f++) {
+            g_frameNo = f;
             saturn->RunFrame();
+            if (g_events) {
+                auto &mp = saturn->masterSH2.GetProbe();
+                auto &sp = saturn->slaveSH2.GetProbe();
+                std::printf("[%5u] master PC=%08X PR=%08X | slave PC=%08X PR=%08X\n", f, mp.PC(), mp.PR(), sp.PC(),
+                            sp.PR());
+                const uint32_t traps = saturn->mainBus.Peek<uint32_t>(0x06000D00);
+                if (traps != lastTraps) {
+                    std::printf("[%5u] trap records %u -> %u, master PC=%08X\n", f, lastTraps, traps,
+                                saturn->masterSH2.GetProbe().PC());
+                    lastTraps = traps;
+                }
+            }
         }
     }
 
