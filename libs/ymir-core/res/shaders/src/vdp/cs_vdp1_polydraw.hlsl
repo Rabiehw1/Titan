@@ -321,6 +321,11 @@ struct GouraudStepper {
 
 // -----------------------------------------------------------------------------
 
+// Wraps a value to a signed 13-bit integer.
+int Wrap13(int value) {
+    return (value << 19) >> 19;
+}
+
 struct LineStepper {
     int num;
     int den;
@@ -337,6 +342,12 @@ struct LineStepper {
     uint step;
 
     int2 aaInc;
+
+    // The VDP1 keeps these counters in 13 bits. They only overflow on lines longer than 2047 pixels in either
+    // direction; such lines are stepped one pixel at a time with 13-bit wrapping, matching the software renderer.
+    // Shorter lines use the closed-form step below, which gives the same result without wrapping.
+    bool wrap13;
+    bool lastStepCorrected;
 
     void Setup(int2 coord1, int2 coord2, bool antiAlias = false) {
         pos = coord1;
@@ -385,14 +396,14 @@ struct LineStepper {
             }
         }
 
-        // NOTE: Shifting counters by this amount forces them to have 13 bits without the need for masking
-        // FIXME: breaks SetStep
-        // static const int kShift = 32 - 13;
-        //
-        // num <<= kShift;
-        // den <<= kShift;
-        // accum <<= kShift;
-        // accumTarget <<= kShift;
+        wrap13 = dmaj > 2047;
+        lastStepCorrected = false;
+        if (wrap13) {
+            num = Wrap13(num);
+            den = Wrap13(den);
+            accum = Wrap13(accum);
+            accumTarget = Wrap13(accumTarget);
+        }
     }
 
     // Sets the slope step to the specified coordinate.
@@ -405,10 +416,23 @@ struct LineStepper {
             return;
         }
 
+        if (wrap13) {
+            // One step at a time with 13-bit counters, as the software renderer's LineStepper::Step
+            for (int i = 0; i < stepDelta; ++i) {
+                pos += majInc;
+                accum = Wrap13(accum - num);
+                lastStepCorrected = accum <= accumTarget;
+                if (lastStepCorrected) {
+                    accum = Wrap13(accum + den);
+                    pos += minInc;
+                }
+            }
+            step = targetStep + 1;
+            return;
+        }
+
         step = targetStep + 1;
         pos += majInc * stepDelta;
-
-        // TODO: mask to 13 bits
 
         accum -= num * stepDelta;
         if (den != 0) {
@@ -420,6 +444,9 @@ struct LineStepper {
 
     // Determines if the current step needs antialiasing.
     bool NeedsAA() {
+        if (wrap13) {
+            return step > 1 && lastStepCorrected;
+        }
         return step > 1 && accum - den + num > accumTarget;
     }
 

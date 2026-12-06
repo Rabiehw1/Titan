@@ -4033,7 +4033,14 @@ struct Direct3D12VDPRenderer::Impl {
             renderParams.lineScrollYEnable = bgParams.lineScrollYEnable;
             renderParams.lineZoomEnable = bgParams.lineZoomEnable;
             renderParams.lineScrollInterval = bgParams.lineScrollInterval;
-            renderParams.lineScrollTableAddress = bgState.lineScrollTableAddress;
+            if (i < 2) {
+                renderParams.lineScrollTableAddress = lineScrollTrackers[i].used;
+                renderParams.lineScrollBaseY = lineScrollTrackers[i].lineY;
+            } else {
+                renderParams.lineScrollTableAddress = bgState.lineScrollTableAddress;
+                renderParams.lineScrollBaseY = 0;
+            }
+            renderParams.lineScrollSetsPerUpdate = regs2.TVMD.LSMDn == InterlaceMode::DoubleDensity ? 2u : 1u;
             renderParams.vcellScrollOffset = bgState.vcellScrollOffset;
             renderParams.vcellScrollDelay = bgState.vcellScrollDelay;
             renderParams.vcellScrollRepeat = bgState.vcellScrollRepeat;
@@ -4227,6 +4234,44 @@ struct Direct3D12VDPRenderer::Impl {
         vdpState.state2.CalcAccessPatterns(vdpState.regs2, vdp2.accessPatternsConfig);
     }
 
+    /// @brief Position in the NBG0/NBG1 line scroll tables, advanced line by line exactly as the software renderer
+    /// reads them (VDP2UpdateLineScreenScroll), so the shaders get the right entries even when the table flags or the
+    /// interlace mode change during the frame.
+    struct LineScrollTracker {
+        uint32 next = 0;     ///< Address of the next set of entries to read
+        uint32 used = 0;     ///< Address of the set of entries used on line `lineY`
+        uint32 lineY = 0;    ///< Last line processed
+        bool started = false; ///< Whether any line was processed this frame
+    };
+    std::array<LineScrollTracker, 2> lineScrollTrackers;
+
+    void VDP2AdvanceLineScroll(uint32 y) {
+        const VDP2Regs &regs2 = vdpState.regs2;
+        for (uint32 i = 0; i < 2; ++i) {
+            const BGParams &bgParams = regs2.bgParams[i + 1];
+            LineScrollTracker &tracker = lineScrollTrackers[i];
+            if (tracker.started && tracker.lineY == y) {
+                continue;
+            }
+            tracker.started = true;
+            tracker.lineY = y;
+            if ((y & ((1u << bgParams.lineScrollInterval) - 1)) != 0) {
+                continue;
+            }
+            const uint32 setSize = sizeof(uint32) * ((bgParams.lineScrollXEnable ? 1u : 0u) +
+                                                     (bgParams.lineScrollYEnable ? 1u : 0u) +
+                                                     (bgParams.lineZoomEnable ? 1u : 0u));
+            uint32 count = 1;
+            if (regs2.TVMD.LSMDn == InterlaceMode::DoubleDensity &&
+                (y > 0 || (!enhancements.deinterlace && regs2.TVSTAT.ODD))) {
+                ++count;
+            }
+            // The values of the last set read are the ones in use
+            tracker.used = tracker.next + (count - 1) * setSize;
+            tracker.next += count * setSize;
+        }
+    }
+
     void VDP2InitNBGs() {
         const VDP2Regs &regs2 = vdpState.regs2;
 
@@ -4239,8 +4284,11 @@ struct Direct3D12VDPRenderer::Impl {
 
             if (i < 2) {
                 nbgState.lineScrollTableAddress = bgParams.lineScrollTableAddress;
+                lineScrollTrackers[i] = {.next = bgParams.lineScrollTableAddress,
+                                         .used = bgParams.lineScrollTableAddress};
             }
         }
+        VDP2AdvanceLineScroll(0);
 
         ++vdp2.layerRenderParamsGeneration;
     }
@@ -4603,6 +4651,7 @@ struct Direct3D12VDPRenderer::Impl {
             }
         }
 
+        VDP2AdvanceLineScroll(y);
         VDP2UpdateState(y);
     }
 
