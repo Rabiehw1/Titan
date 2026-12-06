@@ -54,6 +54,8 @@ public:
 
     bool IsValid() const override;
 
+    bool HasFailed() const override;
+
     void Reset(bool hard) override;
 
     // -------------------------------------------------------------------------
