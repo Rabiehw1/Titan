@@ -168,6 +168,11 @@ ymir_configure_pgo()
 add_subdirectory(libs)
 
 # Titan: test tools for the clean-room firmware (firmware/README.md).
+option(Titan_RCOMPARE "Build titan-rcompare, the renderer comparison tool" ON)
+if (Titan_RCOMPARE)
+    add_subdirectory(tools/rcompare)
+endif ()
+
 option(Titan_FIRMWARE_TOOLS "Build Titan's firmware test tools" OFF)
 if (Titan_FIRMWARE_TOOLS)
     add_subdirectory(firmware/tools)
