@@ -14,8 +14,11 @@ MEMORY
 SECTIONS
 {
     .vectors 0x00000000 : { KEEP(*(.vectors)) } > rom
+    .traps_low 0x00000010 : { KEEP(*(.traps_low)) } > rom
     .restart 0x00000420 : { KEEP(*(.restart)) } > rom
-    .text 0x00000500 : {
+    .traps_high 0x00000430 : { KEEP(*(.traps_high)) } > rom
+    .trap_stubs 0x00001000 : { KEEP(*(.trap_stubs)) } > rom
+    .text 0x00002000 : {
         *(.text .text.*)
     } > rom
     .rodata : { *(.rodata .rodata.*) . = ALIGN(4); } > rom
