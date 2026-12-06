@@ -274,16 +274,21 @@ void Watch(ymir::Saturn &saturn) {
         }
     }
 
-    // ROM entry points the program called through the firmware's traps:
-    // a count at 0x06000D00, then (ROM address, caller) pairs.
+    // BIOS entry points the program called through the firmware's traps
+    // (firmware/src/services.c): a count at 0x06000D00, then up to 16
+    // entries of (entry address, caller, first argument, second argument).
     {
         static uint32_t trapsPrinted = 0;
         const uint32_t count = bus.Peek<uint32_t>(0x06000D00);
+        if (count < trapsPrinted) {
+            trapsPrinted = 0; // the firmware restarted
+        }
         if (count <= 16) {
             for (; trapsPrinted < count; trapsPrinted++) {
-                std::printf("[firmware] ROM entry %08X called from %08X\n",
-                            bus.Peek<uint32_t>(0x06000D04 + trapsPrinted * 8),
-                            bus.Peek<uint32_t>(0x06000D08 + trapsPrinted * 8));
+                const uint32_t e = 0x06000D04 + trapsPrinted * 16;
+                std::printf("[firmware] unimplemented BIOS entry %08X called from %08X (r4=%08X r5=%08X)\n",
+                            bus.Peek<uint32_t>(e), bus.Peek<uint32_t>(e + 4), bus.Peek<uint32_t>(e + 8),
+                            bus.Peek<uint32_t>(e + 12));
             }
         }
     }

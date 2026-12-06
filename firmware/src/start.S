@@ -161,8 +161,8 @@ _titan_jump:
  * Every word from 0x010 to 0xBFF (except the restart code at 0x420) holds
  * a pointer to its own trap stub. A program that reads a pointer from one of
  * these ROM addresses and calls it lands in titan_trap, which records the
- * address, the caller and the first arguments, and returns 0. Titan's
- * titan.log reports the first record (firmware/README.md). */
+ * address, the caller and the first two arguments (titan_trap_record) and
+ * returns 0. Titan's titan.log lists the records (firmware/README.md). */
     .macro trap_ptrs first, last
     .set addr, \first
     .rept (\last - \first) / 4
@@ -178,7 +178,7 @@ _titan_jump:
 
 /* One 4-byte stub per word: push the caller's PR, then bsr to the common
  * code; the delay slot (the next stub's first instruction) pushes the stub's
- * own return address, which identifies the word. */
+ * own return address (stub + 6), which identifies the word. */
     .section .trap_stubs, "ax"
     .align 2
     .global _titan_trap_stubs
@@ -192,40 +192,50 @@ _titan_trap_stubs:
     .align 2
     .global _titan_trap
 _titan_trap:
-    mov.l   @r15+, r0           /* stub + 4 */
+    mov.l   @r15+, r0           /* stub + 6: PR after the stub's bsr */
     mov.l   @r15+, r1           /* caller's PR */
-    lds     r1, pr
     mov.l   .Ltrap_stubs, r2
-    sub     r2, r0              /* (index + 1) * 4 */
-    add     #12, r0             /* 0x10 + index * 4 = ROM address */
-    /* Record it once, in the fault record Titan reports:
-     * 0x06000CF0 = ROM address, 0x06000CF4 = r4, 0x06000CF8 = r5. */
-    mov.l   .Ltrap_record, r2
-    mov.l   @r2, r3
-    tst     r3, r3
-    bf      1f
-    mov.l   r4, @(4, r2)
-    mov.l   r5, @(8, r2)
-    mov.l   r0, @r2
-    /* Also keep a list of up to 16 (address, caller) pairs at 0x06000D00:
-     * a count word, then the pairs. */
-1:  mov.l   .Ltrap_list, r2
-    mov.l   @r2, r3
-    mov     #16, r1
-    cmp/hs  r1, r3
-    bt      2f
-    mov     r3, r1
-    shll2   r1
-    shll    r1
-    add     r2, r1
-    mov.l   r0, @(4, r1)
-    sts     pr, r0
-    mov.l   r0, @(8, r1)
-    add     #1, r3
-    mov.l   r3, @r2
-2:  rts
+    sub     r2, r0              /* index * 4 + 6 */
+    bra     .Ltrap_record
+    add     #10, r0             /* 0x10 + index * 4 = ROM address */
+
+/* Traps for the BIOS RAM pointer slots 0x06000200-0x060003FF that the
+ * firmware leaves unused (filled in titan_services_init). */
+    .global _titan_ram_trap_stubs
+_titan_ram_trap_stubs:
+    .rept 128
+    sts.l   pr, @-r15
+    bsr     _titan_ram_trap
+    .endr
+    sts.l   pr, @-r15
+
+    .align 2
+_titan_ram_trap:
+    mov.l   @r15+, r0           /* stub + 6 */
+    mov.l   @r15+, r1           /* caller's PR */
+    mov.l   .Lram_stubs, r2
+    sub     r2, r0
+    add     #-6, r0             /* index * 4 */
+    mov.l   .Lram_slots, r2
+    add     r2, r0              /* 0x06000200 + index * 4 */
+
+/* r0 = entry address, r1 = caller. Record it with
+ * titan_trap_record(address, caller, r4, r5) and return 0. Everything this
+ * clobbers is caller-saved for the program that made the call. */
+.Ltrap_record:
+    mov.l   r1, @-r15
+    mov     r4, r6
+    mov     r5, r7
+    mov     r0, r4
+    mov     r1, r5
+    mov.l   .Ltrap_record_fn, r2
+    jsr     @r2
+    nop
+    lds.l   @r15+, pr
+    rts
     mov     #0, r0
     .align 2
-.Ltrap_stubs:   .long _titan_trap_stubs
-.Ltrap_record:  .long 0x26000CF0
-.Ltrap_list:    .long 0x26000D00
+.Ltrap_stubs:     .long _titan_trap_stubs
+.Lram_stubs:      .long _titan_ram_trap_stubs
+.Lram_slots:      .long 0x06000200
+.Ltrap_record_fn: .long _titan_trap_record

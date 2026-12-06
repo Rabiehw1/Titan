@@ -4,7 +4,8 @@
 
 #define RESULTS ((volatile uint32_t *)0x26003F00) /* uncached */
 /* [0] VBlank count  [1] main loop marker  [2] slave marker
- * [3] clock after SYS_CHGSYSCK  [4] IP marker  [5] SP at start */
+ * [3] clock after SYS_CHGSYSCK  [4] IP marker  [5] SP at start
+ * [6], [7] return values of the trapped calls (0) */
 
 typedef void (*fn_t)(void);
 #define BIOS_FN(addr) (*(void **)(addr))
@@ -44,6 +45,11 @@ void start(void)
 #ifndef TEST_SLAVE
 #define TEST_SLAVE 1
 #endif
+    /* Calls through a low-ROM pointer and an unused BIOS RAM slot land in
+     * the firmware's traps, which record them and return 0. */
+    RESULTS[6] = ((uint32_t (*)(uint32_t, uint32_t)) * (volatile uint32_t *)0x000005E4)(0x11, 0x22);
+    RESULTS[7] = ((uint32_t (*)(uint32_t, uint32_t)) * (volatile uint32_t *)0x06000354)(0x33, 0x44);
+
     if (TEST_CLOCK) {
         ((void (*)(uint32_t))BIOS_FN(0x06000320))(1); /* SYS_CHGSYSCK: 352 */
         RESULTS[3] = *(volatile uint32_t *)0x26000324;

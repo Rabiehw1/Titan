@@ -14,6 +14,32 @@
 
 typedef void (*handler_t)(void);
 
+extern const uint8_t titan_ram_trap_stubs[];
+
+/* Trap records (start.S): a count at 0x06000D00, then up to 16 entries of
+ * (entry address, caller, first argument, second argument). Repeats of the
+ * same address and caller are recorded once. Titan's titan.log lists them. */
+#define TRAP_COUNT ((volatile uint32_t *)UNCACHED(0x06000D00u))
+#define TRAP_LIST  ((volatile uint32_t *)UNCACHED(0x06000D04u))
+
+void titan_trap_record(uint32_t address, uint32_t caller, uint32_t arg0, uint32_t arg1)
+{
+    const uint32_t n = *TRAP_COUNT;
+    for (uint32_t i = 0; i < n && i < 16; i++) {
+        if (TRAP_LIST[i * 4] == address && TRAP_LIST[i * 4 + 1] == caller) {
+            return;
+        }
+    }
+    if (n >= 16) {
+        return;
+    }
+    TRAP_LIST[n * 4 + 0] = address;
+    TRAP_LIST[n * 4 + 1] = caller;
+    TRAP_LIST[n * 4 + 2] = arg0;
+    TRAP_LIST[n * 4 + 3] = arg1;
+    *TRAP_COUNT = n + 1;
+}
+
 /* SCU interrupt levels (Titan's SCU emulation, scu.cpp): internal sources
  * 0-15 at 0x40-0x4F, external A-bus sources 0-15 at 0x50-0x5F. */
 static const uint8_t internal_levels[16] = {15, 14, 13, 12, 11, 10, 9, 8, 8, 6, 6, 5, 3, 2, 0, 0};
@@ -187,6 +213,19 @@ void titan_services_init(void)
         SCU_HANDLERS[i] = 0;
         PRIORITIES[i] = default_priority(i);
         VECTORS_MASTER[0x40 + i] = titan_scu_stubs[i];
+    }
+
+    /* The BIOS RAM pointer slots the firmware doesn't fill (vectors
+     * 0x80-0xFF) point to traps, so a program calling one shows up in the
+     * trap records. Left as data: the power-persistent bytes (0x210-0x22F)
+     * and the slave entry (0x250); the services set below replace theirs. */
+    *TRAP_COUNT = 0;
+    for (unsigned v = 0x80; v < 0x100; v++) {
+        const uint32_t addr = VEC_MASTER + v * 4;
+        if ((addr >= BIOS_PERSISTENT && addr < BIOS_PERSISTENT + 0x20) || addr == BIOS_SLAVE_ENTRY) {
+            continue;
+        }
+        VECTORS_MASTER[v] = (uint32_t)(titan_ram_trap_stubs + (v - 0x80) * 4);
     }
 
     REG32(BIOS_SLAVE_ENTRY) = 0;
