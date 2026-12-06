@@ -38,13 +38,26 @@ list is expanded into hi-res spans:
 Scale reaches the VDP1 shaders through `CommonRenderParams.enhancements` bits 4..7 (0 means 1).
 `kVDP1FBSize`/`kVDP1FBRAMSize` become macros over that scale; `fbSize` is multiplied by it.
 
-Hi-res is skipped (scale treated as 1 for the frame) in 8-bit pixel mode and double-density interlace.
+Hi-res is skipped (scale treated as 1 for the frame) in double-density interlace. 8-bit and 16-bit pixels are both
+supported (high-resolution Saturn modes use 8-bit VDP1 pixels). VDP2 composes at the scale only for progressive
+frames with an unrotated sprite layer.
 
 ## Keeping hi-res in step with native
 
 - Erase/swap: same erase shader on `hiFbram` with scaled coordinates.
 - CPU FBRAM writes: each native write is replicated into its S×S block of `hiFbram`.
 - Save states: `hiFbram` is not saved; after a load it is rebuilt by upscaling native FBRAM.
+
+## Status
+
+| Stage | Vulkan | Direct3D 12 |
+|---|---|---|
+| 1. VDP1 hi-res framebuffer | done | not started |
+| 2. Sprite layer + compose, frontend, settings | done | frontend done; renderer not started |
+| 3. RBG layers at S× | not started | not started |
+
+`titan-rcompare --scale N --hires DIR` checks a scaled renderer (comparison at block centres) and saves full-size
+frames.
 
 ## Stages
 
