@@ -3870,8 +3870,10 @@ struct Direct3D12VDPRenderer::Impl {
         const VDP2Regs &regs2 = vdpState.regs2;
         VDP2CommonRenderParams &params = vdp2.cpuCommonRenderParams;
 
-        params.displayParams.displayEnable = regs2.TVMD.DISP;
-        params.displayParams.borderColorMode = regs2.TVMD.BDCLMD;
+        // Layers are only prepared while the latched display enable is set (as in the software renderer), so
+        // a display enabled mid-frame shows nothing until the next latch
+        params.displayParams.displayEnable = regs2.TVMD.DISP && regs2.displayEnabledLatch;
+        params.displayParams.borderColorMode = regs2.borderColorModeLatch;
         params.displayParams.interlaceMode = static_cast<HLSLuint>(regs2.TVMD.LSMDn);
         params.displayParams.oddField = regs2.TVSTAT.ODD;
         params.displayParams.exclusiveMonitor = exclusiveMonitor;
