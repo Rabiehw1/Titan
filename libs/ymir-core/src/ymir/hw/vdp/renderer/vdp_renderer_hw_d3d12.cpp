@@ -32,10 +32,12 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
 #include <array>
 #include <ostream>
 #include <cassert>
 #include <concepts>
+#include <utility>
 #include <vector>
 
 using namespace ymir::gpu::d3d12;
@@ -96,7 +98,7 @@ class DescriptorTable {
 public:
     /// @brief Maximum number of handles to manage.
     /// Adjust as needed to accomodate the largest set of descriptor in use by any one descriptor range.
-    static constexpr std::size_t kMaxSources = 9;
+    static constexpr std::size_t kMaxSources = 10;
 
     DescriptorTable() = default;
     DescriptorTable(const DescriptorTable &) = delete;
@@ -136,6 +138,10 @@ public:
             total += srcSizes[i];
         }
 
+        if (m_descs.count > 0) {
+            heapAlloc.Free(m_descs.baseIndex, m_descs.count);
+            m_descs = {};
+        }
         DescriptorRange dstDescs{};
         if (!heapAlloc.Allocate(dstDescs, total)) {
             return false;
@@ -366,6 +372,39 @@ struct Direct3D12VDPRenderer::Impl {
 
         /// @brief Current action being processed on the VDP1 side.
         VDP1Action action = VDP1Action::None;
+
+        // ---------------------------------------------------------------------
+        // Hi-res drawing (internal resolution scale); see docs/resolution-scaling.md
+
+        struct HiRes {
+            /// @brief Scale of the allocated buffers (1 = not allocated).
+            uint32 scale = 1;
+            /// @brief Whether hi-res drawing is in effect (scale > 1, no double-density interlace).
+            bool active = false;
+            /// @brief Pixel size the hi-res framebuffer was last laid out for.
+            bool pixel8Bits = false;
+
+            D3D12Resource fbram;
+            DescriptorRange fbramSRV;
+            DescriptorRange fbramUAV;
+            D3D12Resource internalOut;
+            DescriptorRange internalOutUAV;
+            D3D12Resource oitHeads;
+            DescriptorRange oitHeadsUAV;
+
+            DescriptorTable eraseDescs;
+            DescriptorTable fbramWriteDescs;
+            DescriptorTable upscaleDescs;
+            DescriptorTable mergerDescs;    // (fbramUAV, internalOutUAV), also used for clears
+
+            std::vector<VDP1SpanParams> spans;
+            std::vector<HLSLuint> prefixSums;
+            std::vector<VDP1CommandParams> cmds;
+        } hires;
+
+        gpu::ComputeShader upscaleShader;
+        D3D12RootSignature upscaleRootSig;
+        D3D12PipelineState upscalePSO;
     } vdp1;
 
     /// @brief Constructs a polygon drawing shader index from its variant options.
@@ -567,6 +606,21 @@ struct Direct3D12VDPRenderer::Impl {
         /// @brief Composited VDP2 output UAV (offline).
         DescriptorRange compositeOutUAV;
 
+        /// @brief Hi-res sprite layers, attributes, rotation layers and composite output.
+        D3D12Resource hiSpriteTexture;
+        DescriptorRange hiSpriteSRV;
+        DescriptorRange hiSpriteUAV;
+        D3D12Resource hiSpriteAttrsTexture;
+        DescriptorRange hiSpriteAttrsSRV;
+        DescriptorRange hiSpriteAttrsUAV;
+        D3D12Resource hiRBGTexture;
+        DescriptorRange hiRBGSRV;
+        DescriptorRange hiRBGUAV;
+        D3D12Resource hiCompositeTexture;
+        DescriptorRange hiCompositeUAV;
+        /// @brief Whether the current frame is composed at hi-res.
+        bool hiFrame = false;
+
         // ---------------------------------------------------------------------
 
         /// @brief Common rendering parameters, uploaded as 32-bit root constants.
@@ -692,6 +746,16 @@ struct Direct3D12VDPRenderer::Impl {
         DescriptorTable outputMergerOITDescs;
         /// @brief Pipeline state objects for the output merger.
         std::array<D3D12PipelineState, 2 * 3> outputMergerPSOs;
+
+        /// @brief Descriptor tables for hi-res drawing.
+        DescriptorTable hiPolyDrawDescs;
+        DescriptorTable hiPolyDrawOITDescs;
+        DescriptorTable hiPolyDrawMSBDescs;
+        DescriptorTable hiOutputMergerDescs;
+        DescriptorTable hiOutputMergerOITDescs;
+        DescriptorTable hiDrawSpriteDescs;
+        DescriptorTable hiDrawBGsDescs;
+        DescriptorTable hiComposeDescs;
 
         // -------------------------------------------------------------------------------------------------------------
         // VDP2
@@ -1035,7 +1099,7 @@ struct Direct3D12VDPRenderer::Impl {
                                                : DXGI_FORMAT_UNKNOWN;
 
         if (spec.bufferSpec.srv != nullptr) {
-            if (!offlineHeapAlloc.Allocate(*spec.bufferSpec.srv)) {
+            if (spec.bufferSpec.srv->count == 0 && !offlineHeapAlloc.Allocate(*spec.bufferSpec.srv)) {
                 return util::ErrorMessage{
                     fmt::format("Could not allocate {} buffer \"{}\" SRV", bufferTypeName, spec.bufferSpec.name)};
             }
@@ -1054,7 +1118,7 @@ struct Direct3D12VDPRenderer::Impl {
             device->CreateShaderResourceView(buffer.GetPointer(), &srvDesc, spec.bufferSpec.srv->cpuHandle);
         }
         if (spec.bufferSpec.uav != nullptr) {
-            if (!offlineHeapAlloc.Allocate(*spec.bufferSpec.uav)) {
+            if (spec.bufferSpec.uav->count == 0 && !offlineHeapAlloc.Allocate(*spec.bufferSpec.uav)) {
                 return util::ErrorMessage{
                     fmt::format("Could not allocate {} buffer \"{}\" UAV", bufferTypeName, spec.bufferSpec.name)};
             }
@@ -1173,7 +1237,7 @@ struct Direct3D12VDPRenderer::Impl {
         texture->SetName(util::StringToWString(spec.name).c_str());
 
         if (spec.srv != nullptr) {
-            if (!offlineHeapAlloc.Allocate(*spec.srv)) {
+            if (spec.srv->count == 0 && !offlineHeapAlloc.Allocate(*spec.srv)) {
                 return util::ErrorMessage{fmt::format("Could not allocate 2D texture \"{}\" SRV", spec.name)};
             }
             const D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{
@@ -1192,7 +1256,7 @@ struct Direct3D12VDPRenderer::Impl {
         }
 
         if (spec.uav != nullptr) {
-            if (!offlineHeapAlloc.Allocate(*spec.uav)) {
+            if (spec.uav->count == 0 && !offlineHeapAlloc.Allocate(*spec.uav)) {
                 return util::ErrorMessage{fmt::format("Could not allocate 2D texture \"{}\" UAV", spec.name)};
             }
             const D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc{
@@ -1236,7 +1300,7 @@ struct Direct3D12VDPRenderer::Impl {
         texture->SetName(util::StringToWString(spec.name).c_str());
 
         if (spec.srv != nullptr) {
-            if (!offlineHeapAlloc.Allocate(*spec.srv)) {
+            if (spec.srv->count == 0 && !offlineHeapAlloc.Allocate(*spec.srv)) {
                 return util::ErrorMessage{fmt::format("Could not allocate 2D texture array \"{}\" SRV", spec.name)};
             }
             const D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{
@@ -1257,7 +1321,7 @@ struct Direct3D12VDPRenderer::Impl {
         }
 
         if (spec.uav != nullptr) {
-            if (!offlineHeapAlloc.Allocate(*spec.uav)) {
+            if (spec.uav->count == 0 && !offlineHeapAlloc.Allocate(*spec.uav)) {
                 return util::ErrorMessage{fmt::format("Could not allocate 2D texture array \"{}\" UAV", spec.name)};
             }
             const D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc{
@@ -1310,7 +1374,7 @@ struct Direct3D12VDPRenderer::Impl {
         {
             D3D12_DESCRIPTOR_HEAP_DESC desc{
                 .Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                .NumDescriptors = 256 * kNumFrames,
+                .NumDescriptors = 384 * kNumFrames,
                 .Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
             };
             if (HRESULT hr = resourceHeap.Create(device, desc); FAILED(hr)) {
@@ -1321,7 +1385,7 @@ struct Direct3D12VDPRenderer::Impl {
             resourceHeapAlloc.Bind(resourceHeap);
 
             desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-            desc.NumDescriptors = 128 * kNumFrames;
+            desc.NumDescriptors = 192 * kNumFrames;
             if (HRESULT hr = offlineHeap.Create(device, desc); FAILED(hr)) {
                 return util::ErrorMessage{
                     fmt::format("Could not create VDP renderer offline CBV/SRV/UAV heap, error code {:X}", (uint32)hr)};
@@ -1455,6 +1519,28 @@ struct Direct3D12VDPRenderer::Impl {
             vdp1.fbramWriteDescs.Bind(&vdp1.fbramWritesSRV, &vdp1.fbramUAV);
             if (!vdp1.fbramWriteDescs.Rebuild(device, resourceHeapAlloc, resourceHeap.GetHeapType())) {
                 return util::ErrorMessage{"Could not allocate VDP1 framebuffer write descriptors"};
+            }
+        }
+
+        // Hi-res framebuffer rebuild
+        {
+            if (auto result = CreateShader(vdp1.upscaleShader, "src/vdp/cs_vdp1_upscale.cso"); !result) {
+                return util::ErrorMessage{
+                    fmt::format("Could not create VDP1 framebuffer upscale compute shader: {}", result.Error().message)};
+            }
+            const RootSignatureSpec rootSigSpec{
+                .constantsSize = sizeof(VDP1CommonRenderParams),
+                .numSRVs = 1,
+                .numUAVs = 1,
+                .name = "[Ymir-VDP1] Framebuffer upscale root signature",
+            };
+            if (auto result = CreateRootSignature(vdp1.upscaleRootSig, rootSigSpec); !result) {
+                return result;
+            }
+            if (auto result = CreatePSO(vdp1.upscalePSO, vdp1.upscaleRootSig, vdp1.upscaleShader,
+                                        "[Ymir-VDP1] Framebuffer upscale pipeline state object");
+                !result) {
+                return result;
             }
         }
 
@@ -1809,7 +1895,7 @@ struct Direct3D12VDPRenderer::Impl {
 
             const RootSignatureSpec rootSigSpec{
                 .constantsSize = sizeof(VDP2CommonRenderParams),
-                .numSRVs = 6,
+                .numSRVs = 9, // t7-t9 are the hi-res sprite, sprite attribute and rotation layer inputs
                 .numUAVs = 1,
                 .name = "[Ymir-VDP2] Layer compositing root signature",
             };
@@ -2015,7 +2101,8 @@ struct Direct3D12VDPRenderer::Impl {
             }
             frameCtx.composeDescs.Bind(&frameCtx.composeParamsSRV, &frameCtx.layerOutSRV, &frameCtx.lnclBackSRV,
                                        &frameCtx.rbgLineColorOutSRV, &frameCtx.spriteAttrsSRV,
-                                       &frameCtx.colorCalcWindowSRV, &vdp2.compositeOutUAV);
+                                       &frameCtx.colorCalcWindowSRV, &frameCtx.layerOutSRV, &frameCtx.spriteAttrsSRV,
+                                       &frameCtx.layerOutSRV, &vdp2.compositeOutUAV);
             if (!frameCtx.composeDescs.Rebuild(device, resourceHeapAlloc, resourceHeap.GetHeapType())) {
                 return util::ErrorMessage{fmt::format("Could not allocate VDP2 layer compositing descriptors #{}", i)};
             }
@@ -2141,6 +2228,559 @@ struct Direct3D12VDPRenderer::Impl {
         params1.enhancements.transparentMeshes = enhancements.transparentMeshes;
 
         vdp2.cpuCommonRenderParams.enhancements = params1.enhancements;
+
+        const uint32 scale =
+            std::clamp<uint32>(enhancements.resolutionScale, 1u, config::Enhancements::kMaxResolutionScale);
+        if (scale != vdp1.hires.scale) {
+            if (auto result = HiResAllocate(scale); !result) {
+                devlog::warn<grp::dx12_vdp1>("Could not set resolution scale {}: {}", scale, result.Error().message);
+                (void)HiResAllocate(1);
+            }
+        }
+        HiResUpdateActive();
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // Hi-res VDP1 drawing
+
+    void BufferToUAV(ID3D12Resource *res) {
+        barrierTracker.TransitionBuffer(res, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+                                        D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+    }
+    void BufferToSRV(ID3D12Resource *res) {
+        barrierTracker.TransitionBuffer(res, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                                        D3D12_BARRIER_SYNC_COMPUTE_SHADING, D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
+    }
+    void TextureToUAV(ID3D12Resource *res) {
+        barrierTracker.TransitionTexture(res, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+                                         D3D12_BARRIER_ACCESS_UNORDERED_ACCESS, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS);
+    }
+    void TextureToSRV(ID3D12Resource *res) {
+        barrierTracker.TransitionTexture(res, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                                         D3D12_BARRIER_SYNC_COMPUTE_SHADING, D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
+                                         D3D12_BARRIER_LAYOUT_COMMON);
+    }
+
+    VDP1CommonRenderParams HiResParams() const {
+        VDP1CommonRenderParams params = vdp1.cpuCommonRenderParams;
+        params.enhancements.fbScale = vdp1.hires.scale;
+        return params;
+    }
+
+    void HiResReleaseBuffer(D3D12Resource &res) {
+        if (res.GetPointer() != nullptr) {
+            barrierTracker.DeleteBuffer(res.GetPointer());
+            res.Destroy();
+        }
+    }
+    void HiResReleaseTexture(D3D12Resource &res) {
+        if (res.GetPointer() != nullptr) {
+            barrierTracker.DeleteTexture(res.GetPointer());
+            res.Destroy();
+        }
+    }
+
+    /// @brief (Re)allocates the hi-res buffers for the given scale (1 frees them).
+    util::VoidResult<> HiResAllocate(uint32 scale) {
+        auto &hires = vdp1.hires;
+
+        // The buffers may be in use by recorded or in-flight work
+        if (hires.scale > 1) {
+            barrierTracker.Flush(cmdList);
+            (void)SubmitCommandList();
+            frames.WaitForLatestFrame(computeFence, cmdQueue);
+        }
+        HiResReleaseBuffer(hires.fbram);
+        HiResReleaseBuffer(hires.internalOut);
+        HiResReleaseBuffer(hires.oitHeads);
+        HiResReleaseTexture(vdp2.hiSpriteTexture);
+        HiResReleaseTexture(vdp2.hiSpriteAttrsTexture);
+        HiResReleaseTexture(vdp2.hiRBGTexture);
+        HiResReleaseTexture(vdp2.hiCompositeTexture);
+        hires.scale = 1;
+        hires.active = false;
+        if (scale <= 1) {
+            return {};
+        }
+
+        const uint32 area = scale * scale;
+        if (auto result = CreateRawBuffer(hires.fbram, kVDP1FBRAMSize * 2 * 2 * 2 * area,
+                                          {
+                                              .srv = &hires.fbramSRV,
+                                              .uav = &hires.fbramUAV,
+                                              .name = "[Ymir-VDP1] Hi-res framebuffer",
+                                          });
+            !result) {
+            return result;
+        }
+        barrierTracker.InitializeBuffer(hires.fbram.GetPointer(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                                        D3D12_BARRIER_SYNC_COMPUTE_SHADING, D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
+        if (auto result = CreateStructuredBuffer<HLSLuint>(hires.internalOut, kVDP1FBRAMSize * 2 * 2 * area,
+                                                           {
+                                                               .uav = &hires.internalOutUAV,
+                                                               .name = "[Ymir-VDP1] Hi-res internal sprite output",
+                                                           });
+            !result) {
+            return result;
+        }
+        barrierTracker.InitializeBuffer(hires.internalOut.GetPointer(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                        D3D12_BARRIER_SYNC_COMPUTE_SHADING, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+        if (auto result = CreateStructuredBuffer<HLSLuint>(hires.oitHeads, kVDP1FBRAMSize * 2 * 2 * area,
+                                                           {
+                                                               .uav = &hires.oitHeadsUAV,
+                                                               .name = "[Ymir-VDP1] Hi-res OIT list heads",
+                                                           });
+            !result) {
+            return result;
+        }
+        barrierTracker.InitializeBuffer(hires.oitHeads.GetPointer(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                        D3D12_BARRIER_SYNC_COMPUTE_SHADING, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+
+        auto makeTexture = [&](D3D12Resource &tex, DXGI_FORMAT format, UINT slices, DescriptorRange *srv,
+                               DescriptorRange *uav, const char *name) -> util::VoidResult<> {
+            const UINT w = kMaxResH * scale;
+            const UINT h = kMaxResV * scale;
+            util::VoidResult<> result =
+                srv != nullptr ? Create2DTextureArray(tex, format, w, h, slices, {.srv = srv, .uav = uav, .name = name})
+                               : Create2DTexture(tex, format, w, h, {.uav = uav, .name = name});
+            if (!result) {
+                return result;
+            }
+            barrierTracker.InitializeTexture(tex.GetPointer(), D3D12_RESOURCE_STATE_COMMON,
+                                             D3D12_BARRIER_SYNC_COMPUTE_SHADING, D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
+                                             D3D12_BARRIER_LAYOUT_COMMON);
+            return {};
+        };
+        if (auto r = makeTexture(vdp2.hiSpriteTexture, DXGI_FORMAT_R8G8B8A8_UINT, 2, &vdp2.hiSpriteSRV,
+                                 &vdp2.hiSpriteUAV, "[Ymir-VDP2] Hi-res sprite layers");
+            !r) {
+            return r;
+        }
+        if (auto r = makeTexture(vdp2.hiSpriteAttrsTexture, DXGI_FORMAT_R16_UINT, 2, &vdp2.hiSpriteAttrsSRV,
+                                 &vdp2.hiSpriteAttrsUAV, "[Ymir-VDP2] Hi-res sprite attributes");
+            !r) {
+            return r;
+        }
+        if (auto r = makeTexture(vdp2.hiRBGTexture, DXGI_FORMAT_R8G8B8A8_UINT, 2, &vdp2.hiRBGSRV, &vdp2.hiRBGUAV,
+                                 "[Ymir-VDP2] Hi-res rotation layers");
+            !r) {
+            return r;
+        }
+        if (auto r = makeTexture(vdp2.hiCompositeTexture, DXGI_FORMAT_R8G8B8A8_UNORM, 1, nullptr,
+                                 &vdp2.hiCompositeUAV, "[Ymir-VDP2] Hi-res composite output");
+            !r) {
+            return r;
+        }
+
+        // Online descriptor tables
+        auto rebuild = [&](DescriptorTable &tbl, const char *what) -> util::VoidResult<> {
+            if (!tbl.Rebuild(device, resourceHeapAlloc, resourceHeap.GetHeapType())) {
+                return util::ErrorMessage{fmt::format("Could not allocate hi-res {} descriptors", what)};
+            }
+            return {};
+        };
+        hires.eraseDescs.Bind(&hires.fbramUAV);
+        hires.fbramWriteDescs.Bind(&vdp1.fbramWritesSRV, &hires.fbramUAV);
+        hires.upscaleDescs.Bind(&vdp1.fbramSRV, &hires.fbramUAV);
+        hires.mergerDescs.Bind(&hires.fbramUAV, &hires.internalOutUAV, &hires.oitHeadsUAV);
+        for (auto [tbl, what] : {std::pair{&hires.eraseDescs, "erase"}, std::pair{&hires.fbramWriteDescs, "write"},
+                                 std::pair{&hires.upscaleDescs, "upscale"}, std::pair{&hires.mergerDescs, "clear"}}) {
+            if (auto r = rebuild(*tbl, what); !r) {
+                return r;
+            }
+        }
+        for (int i = 0; i < frames.Count(); ++i) {
+            FrameContext &frameCtx = frames[i];
+            frameCtx.hiPolyDrawDescs.Bind(&frameCtx.spanParamsSRV, &frameCtx.spanPrefixSumsSRV,
+                                          &frameCtx.cmdParamsSRV, &vdp1.vramSRV, &hires.internalOutUAV);
+            frameCtx.hiPolyDrawOITDescs.Bind(&frameCtx.spanParamsSRV, &frameCtx.spanPrefixSumsSRV,
+                                             &frameCtx.cmdParamsSRV, &vdp1.vramSRV, &hires.oitHeadsUAV,
+                                             &frameCtx.oitFragmentsUAV, &frameCtx.oitCounterUAV);
+            frameCtx.hiPolyDrawMSBDescs.Bind(&frameCtx.spanParamsSRV, &frameCtx.spanPrefixSumsSRV,
+                                             &frameCtx.cmdParamsSRV, &vdp1.vramSRV, &hires.fbramUAV);
+            frameCtx.hiOutputMergerDescs.Bind(&hires.fbramUAV, &hires.internalOutUAV);
+            frameCtx.hiOutputMergerOITDescs.Bind(&frameCtx.oitFragmentsSRV, &hires.fbramUAV, &hires.oitHeadsUAV);
+            frameCtx.hiDrawSpriteDescs.Bind(&frameCtx.layerRenderParamsSRV, &vdp2.vramSRV, &frameCtx.cramColorSRV,
+                                            &frameCtx.rotParamBasesSRV, &hires.fbramSRV, &vdp2.hiSpriteUAV,
+                                            &vdp2.hiSpriteAttrsUAV);
+            frameCtx.hiDrawBGsDescs.Bind(&frameCtx.layerRenderParamsSRV, &vdp2.vramSRV, &frameCtx.cramColorSRV,
+                                         &frameCtx.cramRotCoeffSRV, &frameCtx.rotParamBasesSRV,
+                                         &frameCtx.spriteAttrsSRV, &vdp2.hiRBGUAV, &frameCtx.rbgLineColorOutUAV,
+                                         &frameCtx.colorCalcWindowUAV);
+            frameCtx.hiComposeDescs.Bind(&frameCtx.composeParamsSRV, &frameCtx.layerOutSRV, &frameCtx.lnclBackSRV,
+                                         &frameCtx.rbgLineColorOutSRV, &frameCtx.spriteAttrsSRV,
+                                         &frameCtx.colorCalcWindowSRV, &vdp2.hiSpriteSRV, &vdp2.hiSpriteAttrsSRV,
+                                         &vdp2.hiRBGSRV, &vdp2.hiCompositeUAV);
+            for (DescriptorTable *tbl :
+                 {&frameCtx.hiPolyDrawDescs, &frameCtx.hiPolyDrawOITDescs, &frameCtx.hiPolyDrawMSBDescs,
+                  &frameCtx.hiOutputMergerDescs, &frameCtx.hiOutputMergerOITDescs, &frameCtx.hiDrawSpriteDescs,
+                  &frameCtx.hiDrawBGsDescs, &frameCtx.hiComposeDescs}) {
+                if (auto r = rebuild(*tbl, "frame"); !r) {
+                    return r;
+                }
+            }
+        }
+
+        // Clear the new buffers
+        BufferToUAV(hires.fbram.GetPointer());
+        BufferToUAV(hires.internalOut.GetPointer());
+        BufferToUAV(hires.oitHeads.GetPointer());
+        barrierTracker.Flush(cmdList);
+        static constexpr UINT kZero[4] = {0, 0, 0, 0};
+        static constexpr UINT kOnes[4] = {0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF};
+        cmdList->ClearUnorderedAccessViewUint(hires.mergerDescs.GetGPUHandle(0), hires.fbramUAV.cpuHandle,
+                                              hires.fbram.GetPointer(), kZero, 0, nullptr);
+        cmdList->ClearUnorderedAccessViewUint(hires.mergerDescs.GetGPUHandle(1), hires.internalOutUAV.cpuHandle,
+                                              hires.internalOut.GetPointer(), kZero, 0, nullptr);
+        cmdList->ClearUnorderedAccessViewUint(hires.mergerDescs.GetGPUHandle(2), hires.oitHeadsUAV.cpuHandle,
+                                              hires.oitHeads.GetPointer(), kOnes, 0, nullptr);
+        barrierTracker.UAVBuffer(hires.fbram.GetPointer());
+        barrierTracker.UAVBuffer(hires.internalOut.GetPointer());
+        barrierTracker.UAVBuffer(hires.oitHeads.GetPointer());
+
+        hires.scale = scale;
+        return {};
+    }
+
+    /// @brief Updates whether hi-res drawing is in effect; rebuilds the hi-res framebuffer when it starts.
+    void HiResUpdateActive() {
+        auto &hires = vdp1.hires;
+        const auto &display = vdp1.cpuCommonRenderParams.displayParams;
+        const bool active = hires.scale > 1 && !display.doubleDensity;
+        if (active && hires.active && display.pixel8Bits != hires.pixel8Bits) {
+            hires.pixel8Bits = display.pixel8Bits;
+            HiResRebuild();
+        }
+        hires.pixel8Bits = display.pixel8Bits;
+        if (active && !hires.active) {
+            hires.active = true;
+            HiResRebuild();
+        }
+        hires.active = active;
+    }
+
+    /// @brief Rebuilds the hi-res framebuffer from native FBRAM.
+    void HiResRebuild() {
+        auto &hires = vdp1.hires;
+        if (!hires.active) {
+            return;
+        }
+        const VDP1CommonRenderParams params = HiResParams();
+        const uint32 rowBytes = (512u << params.displayParams.fbSizeH) * (params.displayParams.pixel8Bits ? 1u : 2u);
+        const uint32 hiW = rowBytes * hires.scale / 4u;
+        const uint32 hiH = (256u * 1024u / rowBytes) * hires.scale;
+        BufferToSRV(vdp1.fbramBuffer.GetPointer());
+        BufferToUAV(hires.fbram.GetPointer());
+        barrierTracker.Flush(cmdList);
+        cmdList->SetPipelineState(vdp1.upscalePSO.GetPointer());
+        cmdList->SetComputeRootSignature(vdp1.upscaleRootSig.GetPointer());
+        cmdList->SetComputeRoot32BitConstants(0, sizeof(params) / sizeof(uint32), &params, 0);
+        cmdList->SetComputeRootDescriptorTable(1, hires.upscaleDescs.GetGPUHandle());
+        cmdList->Dispatch((hiW + 31) / 32, (hiH + 7) / 8, enhancements.transparentMeshes ? 4 : 2);
+        barrierTracker.UAVBuffer(hires.fbram.GetPointer());
+    }
+
+    /// @brief Erases the hi-res framebuffer with the current erase parameters.
+    void HiResErase() {
+        auto &hires = vdp1.hires;
+        if (!hires.active) {
+            return;
+        }
+        const VDP1CommonRenderParams params = HiResParams();
+        const auto &erase = vdp1.cpuEraseParams;
+        const uint32 width = ((erase.coords.x3 << 3) - (erase.coords.x1 << 3) + 1) * hires.scale;
+        const uint32 height = (erase.coords.y3 - erase.coords.y1 + 2) * hires.scale;
+
+        FrameContext &frameCtx = frames.GetCurrentFrame();
+        BufferToUAV(hires.fbram.GetPointer());
+        barrierTracker.Flush(cmdList);
+        cmdList->SetPipelineState(frameCtx.erasePSO.GetPointer());
+        cmdList->SetComputeRootSignature(vdp1.eraseRootSig.GetPointer());
+        cmdList->SetComputeRoot32BitConstants(0, sizeof(params) / sizeof(uint32), &params, 0);
+        cmdList->SetComputeRoot32BitConstants(0, sizeof(vdp1.cpuEraseParams) / sizeof(uint32), &vdp1.cpuEraseParams,
+                                              sizeof(params) / sizeof(uint32));
+        cmdList->SetComputeRootDescriptorTable(1, hires.eraseDescs.GetGPUHandle());
+        cmdList->Dispatch((width + 63) / 64, (height + 31) / 32, 1);
+        barrierTracker.UAVBuffer(hires.fbram.GetPointer());
+    }
+
+    /// @brief Applies the uploaded FBRAM writes list to the hi-res framebuffer.
+    void HiResFlushFBRAM(uint32 writeCount) {
+        auto &hires = vdp1.hires;
+        if (!hires.active) {
+            return;
+        }
+        const VDP1CommonRenderParams params = HiResParams();
+        BufferToUAV(hires.fbram.GetPointer());
+        barrierTracker.Flush(cmdList);
+        cmdList->SetPipelineState(vdp1.fbramWritePSO.GetPointer());
+        cmdList->SetComputeRootSignature(vdp1.fbramWriteRootSig.GetPointer());
+        cmdList->SetComputeRoot32BitConstants(0, sizeof(params) / sizeof(uint32), &params, 0);
+        cmdList->SetComputeRoot32BitConstants(0, 1, &writeCount, sizeof(params) / sizeof(uint32));
+        cmdList->SetComputeRootDescriptorTable(1, hires.fbramWriteDescs.GetGPUHandle());
+        cmdList->Dispatch((writeCount + 63) / 64, 1, 1);
+        barrierTracker.UAVBuffer(hires.fbram.GetPointer());
+    }
+
+    /// @brief Expands one native span into hi-res spans.
+    /// @param[in] spans the native span list
+    /// @param[in] count the number of native spans
+    /// @param[in] index the span to expand
+    /// @param[in] emit function called with each hi-res span (coordinates in hi-res pixels; skip not yet computed)
+    template <typename TEmit>
+    void HiResExpandSpan(const std::array<VDP1SpanParams, kMaxVDP1Spans> &spans, size_t count, size_t index,
+                         const std::array<VDP1CommandParams, kMaxVDP1Commands> &cmds, TEmit &&emit) {
+        const sint32 S = vdp1.hires.scale;
+        const VDP1SpanParams &span = spans[index];
+        const sint32 c0x = span.coord0.x, c0y = span.coord0.y;
+        const sint32 c1x = span.coord1.x, c1y = span.coord1.y;
+
+        // Extends the endpoint further along the span's major axis to the far side of its pixel block
+        auto extend = [&](sint32 &ax, sint32 &ay, sint32 &bx, sint32 &by) {
+            const sint32 dx = c1x - c0x;
+            const sint32 dy = c1y - c0y;
+            if (std::abs(dx) >= std::abs(dy)) {
+                (dx >= 0 ? bx : ax) += S - 1;
+            } else {
+                (dy >= 0 ? by : ay) += S - 1;
+            }
+        };
+
+        if (!span.attrs.antialias) {
+            // Line or polyline edge: the scaled line, thickened along the minor axis
+            const bool xMajor = std::abs(c1x - c0x) >= std::abs(c1y - c0y);
+            for (sint32 k = 0; k < S; ++k) {
+                VDP1SpanParams out = span;
+                sint32 ax = c0x * S + (xMajor ? 0 : k);
+                sint32 ay = c0y * S + (xMajor ? k : 0);
+                sint32 bx = c1x * S + (xMajor ? 0 : k);
+                sint32 by = c1y * S + (xMajor ? k : 0);
+                extend(ax, ay, bx, by);
+                out.coord0 = {ax, ay};
+                out.coord1 = {bx, by};
+                emit(out);
+            }
+            return;
+        }
+
+        // Filled shape: interpolate towards the next line of the same command
+        auto sameShape = [&](size_t other) {
+            return spans[other].cmdIndex == span.cmdIndex && spans[other].attrs.antialias &&
+                   spans[other].attrs.textured == span.attrs.textured;
+        };
+        sint32 n0x, n0y, n1x, n1y;
+        const VDP1SpanParams *next = nullptr;
+        if (index + 1 < count && sameShape(index + 1)) {
+            next = &spans[index + 1];
+            n0x = next->coord0.x;
+            n0y = next->coord0.y;
+            n1x = next->coord1.x;
+            n1y = next->coord1.y;
+        } else if (index > 0 && sameShape(index - 1)) {
+            const VDP1SpanParams &prev = spans[index - 1];
+            n0x = 2 * c0x - prev.coord0.x;
+            n0y = 2 * c0y - prev.coord0.y;
+            n1x = 2 * c1x - prev.coord1.x;
+            n1y = 2 * c1y - prev.coord1.y;
+        } else {
+            n0x = c0x;
+            n0y = c0y + 1;
+            n1x = c1x;
+            n1y = c1y + 1;
+        }
+
+        const VDP1CommandParams &cmd = cmds[span.cmdIndex];
+        const bool endCodesEnabled = !bit::test<7>(cmd.cmdpmod);
+        const bool gouraud = bit::test<2>(cmd.cmdpmod);
+
+        for (sint32 k = 0; k < S; ++k) {
+            VDP1SpanParams out = span;
+            sint32 ax = c0x * S + (n0x - c0x) * k;
+            sint32 ay = c0y * S + (n0y - c0y) * k;
+            sint32 bx = c1x * S + (n1x - c1x) * k;
+            sint32 by = c1y * S + (n1y - c1y) * k;
+            extend(ax, ay, bx, by);
+            out.coord0 = {ax, ay};
+            out.coord1 = {bx, by};
+            if (next != nullptr) {
+                if (span.attrs.textured && !endCodesEnabled) {
+                    const sint32 v0 = span.attrs.texV;
+                    const sint32 v1 = next->attrs.texV;
+                    out.attrs.texV = static_cast<uint32>(v0 + (v1 - v0) * k / S);
+                }
+                if (gouraud) {
+                    auto lerp = [&](HLSLuint a, HLSLuint b) {
+                        return static_cast<HLSLuint>(static_cast<sint32>(a) +
+                                                     (static_cast<sint32>(b) - static_cast<sint32>(a)) * k / S);
+                    };
+                    out.gouraud0 = {lerp(span.gouraud0.x, next->gouraud0.x), lerp(span.gouraud0.y, next->gouraud0.y),
+                                    lerp(span.gouraud0.z, next->gouraud0.z)};
+                    out.gouraud1 = {lerp(span.gouraud1.x, next->gouraud1.x), lerp(span.gouraud1.y, next->gouraud1.y),
+                                    lerp(span.gouraud1.z, next->gouraud1.z)};
+                }
+            }
+            emit(out);
+        }
+    }
+
+    /// @brief Draws the current native span list into the hi-res framebuffer.
+    util::VoidResult<> HiResSubmitSpans(bool isOIT, bool isMSB) {
+        auto &hires = vdp1.hires;
+        if (!hires.active) {
+            return {};
+        }
+        FrameContext &frameCtx = frames.GetCurrentFrame();
+        const sint32 S = hires.scale;
+        const VDP1CommonRenderParams params = HiResParams();
+
+        // Commands with scaled clipping rectangles
+        hires.cmds.assign(frameCtx.cpuCmdParams.begin(), frameCtx.cpuCmdParams.begin() + frameCtx.cpuCmdCount);
+        for (VDP1CommandParams &cmd : hires.cmds) {
+            cmd.sysClip.h = (cmd.sysClip.h + 1) * S - 1;
+            cmd.sysClip.v = (cmd.sysClip.v + 1) * S - 1;
+            cmd.userClip0.x = cmd.userClip0.x * S;
+            cmd.userClip0.y = cmd.userClip0.y * S;
+            cmd.userClip1.x = (cmd.userClip1.x + 1) * S - 1;
+            cmd.userClip1.y = (cmd.userClip1.y + 1) * S - 1;
+        }
+        const uint32 fragLimit = isOIT ? kMaxVDP1OITFragmentsPerDispatch : kMaxVDP1FragmentsPerDispatch;
+
+        hires.spans.clear();
+        hires.prefixSums.assign(1, 0);
+
+        auto dispatch = [&]() -> util::VoidResult<> {
+            if (hires.spans.empty()) {
+                return {};
+            }
+            util::ScopeGuard sgClear{[&] {
+                hires.spans.clear();
+                hires.prefixSums.assign(1, 0);
+            }};
+            ID3D12Resource *uploadBufferPtr = uploadBuffer.GetBufferResource().GetPointer();
+            barrierTracker.TransitionBuffer(frameCtx.spanParamsBuffer.GetPointer(), D3D12_RESOURCE_STATE_COPY_DEST,
+                                            D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST);
+            barrierTracker.TransitionBuffer(frameCtx.spanPrefixSumsBuffer.GetPointer(), D3D12_RESOURCE_STATE_COPY_DEST,
+                                            D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST);
+            barrierTracker.TransitionBuffer(frameCtx.cmdParamsBuffer.GetPointer(), D3D12_RESOURCE_STATE_COPY_DEST,
+                                            D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST);
+            barrierTracker.Flush(cmdList);
+            UploadAllocation alloc{};
+            auto upload = [&](D3D12Resource &dst, const void *data, size_t size) -> util::VoidResult<> {
+                if (auto result = AllocateUploadBuffer(uploadBuffer, size, 4, alloc); !result) {
+                    return result;
+                }
+                memcpy(alloc.data, data, size);
+                cmdList->CopyBufferRegion(dst.GetPointer(), 0, uploadBufferPtr, alloc.offset, size);
+                return {};
+            };
+            if (auto r = upload(frameCtx.spanParamsBuffer, hires.spans.data(),
+                                hires.spans.size() * sizeof(VDP1SpanParams));
+                !r) {
+                return r;
+            }
+            if (auto r = upload(frameCtx.spanPrefixSumsBuffer, hires.prefixSums.data(),
+                                hires.prefixSums.size() * sizeof(HLSLuint));
+                !r) {
+                return r;
+            }
+            if (auto r = upload(frameCtx.cmdParamsBuffer, hires.cmds.data(),
+                                hires.cmds.size() * sizeof(VDP1CommandParams));
+                !r) {
+                return r;
+            }
+            BufferToSRV(frameCtx.spanParamsBuffer.GetPointer());
+            BufferToSRV(frameCtx.spanPrefixSumsBuffer.GetPointer());
+            BufferToSRV(frameCtx.cmdParamsBuffer.GetPointer());
+            BufferToSRV(vdp1.vramBuffer.GetPointer());
+            BufferToUAV(hires.internalOut.GetPointer());
+            BufferToUAV(hires.fbram.GetPointer());
+            BufferToUAV(hires.oitHeads.GetPointer());
+            if (isOIT) {
+                BufferToUAV(frameCtx.oitFragmentsBuffer.GetPointer());
+                BufferToUAV(frameCtx.oitCounterBuffer.GetPointer());
+                barrierTracker.Flush(cmdList);
+                static constexpr UINT kClearValue[4] = {0, 0, 0, 0};
+                cmdList->ClearUnorderedAccessViewUint(frameCtx.hiPolyDrawOITDescs.GetGPUHandle(6),
+                                                      frameCtx.oitCounterUAV.cpuHandle,
+                                                      frameCtx.oitCounterBuffer.GetPointer(), kClearValue, 0, nullptr);
+                barrierTracker.UAVBuffer(frameCtx.oitCounterBuffer.GetPointer());
+            }
+            barrierTracker.Flush(cmdList);
+
+            VDP1PolyDrawParams polyParams = vdp1.cpuPolyDrawParams;
+            polyParams.numSpans = hires.spans.size();
+            const D3D12RootSignature &rootSig = isOIT ? vdp1.polyDrawOITRootSig : vdp1.polyDrawRootSig;
+            const DescriptorTable &descs = isOIT   ? frameCtx.hiPolyDrawOITDescs
+                                           : isMSB ? frameCtx.hiPolyDrawMSBDescs
+                                                   : frameCtx.hiPolyDrawDescs;
+            cmdList->SetPipelineState(frameCtx.polyDrawPSOs[vdp1.currPolyDrawShaderIndex].GetPointer());
+            cmdList->SetComputeRootSignature(rootSig.GetPointer());
+            cmdList->SetComputeRoot32BitConstants(0, sizeof(params) / sizeof(uint32), &params, 0);
+            cmdList->SetComputeRoot32BitConstants(0, sizeof(polyParams) / sizeof(uint32), &polyParams,
+                                                  sizeof(params) / sizeof(uint32));
+            cmdList->SetComputeRootDescriptorTable(1, descs.GetGPUHandle());
+            cmdList->Dispatch((hires.prefixSums.back() + 63) / 64, 1, 1);
+
+            if (!isMSB) {
+                const bool isMergerOIT = IsVDP1OutputMergerShaderOIT(vdp1.currOutputMergerShaderIndex);
+                if (isMergerOIT) {
+                    BufferToSRV(frameCtx.oitFragmentsBuffer.GetPointer());
+                }
+                barrierTracker.UAVBuffer(hires.internalOut.GetPointer());
+                barrierTracker.UAVBuffer(hires.oitHeads.GetPointer());
+                barrierTracker.Flush(cmdList);
+                const D3D12RootSignature &mergeRootSig =
+                    isMergerOIT ? vdp1.outputMergerOITRootSig : vdp1.outputMergerRootSig;
+                const DescriptorTable &tbl =
+                    isMergerOIT ? frameCtx.hiOutputMergerOITDescs : frameCtx.hiOutputMergerDescs;
+                const VDP1Regs &regs1 = vdpState.regs1;
+                const uint32 pixelsPerEntry = regs1.tvmr.pixel8Bits ? 4u : 2u; // each entry is 32 bits
+                const uint32 mergeW = regs1.tvmr.fbSizeH * S / pixelsPerEntry;
+                const uint32 mergeH = regs1.tvmr.fbSizeV * S;
+                cmdList->SetPipelineState(frameCtx.outputMergerPSOs[vdp1.currOutputMergerShaderIndex].GetPointer());
+                cmdList->SetComputeRootSignature(mergeRootSig.GetPointer());
+                cmdList->SetComputeRoot32BitConstants(0, sizeof(params) / sizeof(uint32), &params, 0);
+                cmdList->SetComputeRootDescriptorTable(1, tbl.GetGPUHandle());
+                cmdList->Dispatch((mergeW + 7) / 8, (mergeH + 7) / 8, 1);
+            }
+            barrierTracker.UAVBuffer(hires.fbram.GetPointer());
+            barrierTracker.UAVBuffer(hires.internalOut.GetPointer());
+            barrierTracker.UAVBuffer(hires.oitHeads.GetPointer());
+            return {};
+        };
+
+        const sint32 clipH = vdpState.state1.sysClipH;
+        const sint32 clipV = vdpState.state1.sysClipV;
+        const sint32 hiClipH = (clipH + 1) * S - 1;
+        const sint32 hiClipV = (clipV + 1) * S - 1;
+        util::VoidResult<> status{};
+
+        for (size_t i = 0; i < frameCtx.cpuSpanCount; ++i) {
+            HiResExpandSpan(frameCtx.cpuSpanParams, frameCtx.cpuSpanCount, i, frameCtx.cpuCmdParams,
+                            [&](VDP1SpanParams &out) {
+                                if (!status) {
+                                    return;
+                                }
+                                LineStepper line{CoordS32{out.coord0.x, out.coord0.y},
+                                                 CoordS32{out.coord1.x, out.coord1.y}};
+                                const uint32 skip = line.SystemClip(hiClipH, hiClipV);
+                                const uint32 length = line.Length();
+                                if (length == 0 || skip > 0xFFFF) {
+                                    return;
+                                }
+                                if (hires.spans.size() + 1 >= kMaxVDP1Spans ||
+                                    hires.prefixSums.back() + length >= fragLimit) {
+                                    status = dispatch();
+                                }
+                                out.skip = skip;
+                                hires.spans.push_back(out);
+                                hires.prefixSums.push_back(hires.prefixSums.back() + length);
+                            });
+        }
+        if (!status) {
+            return status;
+        }
+        return dispatch();
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -2398,6 +3038,9 @@ struct Direct3D12VDPRenderer::Impl {
         // Mark GPU-side FBRAM as dirty
         vdp1.fbramReadbackDirty = true;
 
+        // Hi-res framebuffer follows the uploaded contents
+        HiResRebuild();
+
         return {};
     }
 
@@ -2475,6 +3118,8 @@ struct Direct3D12VDPRenderer::Impl {
         // Insert UAV barrier to ensure the following shaders see these changes
         barrierTracker.UAVBuffer(vdp1.fbramBuffer.GetPointer());
 
+        HiResFlushFBRAM(writeCount);
+
         // Mark GPU-side FBRAM as dirty
         vdp1.fbramReadbackDirty = true;
 
@@ -2550,6 +3195,8 @@ struct Direct3D12VDPRenderer::Impl {
 
         // Insert UAV barrier to ensure the following shaders see these changes
         barrierTracker.UAVBuffer(vdp1.fbramBuffer.GetPointer());
+
+        HiResErase();
 
         // Mark GPU-side FBRAM as dirty
         vdp1.fbramReadbackDirty = true;
@@ -2808,6 +3455,10 @@ struct Direct3D12VDPRenderer::Impl {
             cmdList->Dispatch((mergeW + 7) / 8, (mergeH + 7) / 8, mergeZ);
         }
 
+        if (auto result = HiResSubmitSpans(isOIT, isMSB); !result) {
+            devlog::warn<grp::dx12_vdp1>("Hi-res VDP1 drawing failed: {}", result.Error().message);
+        }
+
         vdp1.fbramReadbackDirty = true;
 
         return {};
@@ -2827,6 +3478,8 @@ struct Direct3D12VDPRenderer::Impl {
         displayParams.dblInterlaceEnable = regs1.dblInterlaceEnable;
         displayParams.dblInterlaceDrawLine = regs1.dblInterlaceDrawLine;
         displayParams.evenOddCoordSelect = regs1.evenOddCoordSelect;
+
+        HiResUpdateActive();
     }
 
     void VDP1SelectPolyDrawShader(VDP1Command::DrawMode mode) {
@@ -4476,6 +5129,10 @@ struct Direct3D12VDPRenderer::Impl {
         vdp2.nextLayerRenderLine = 0;
         vdp2.nextComposeLine = 0;
 
+        // Hi-res composition needs hi-res VDP1 drawing, a progressive display and an unrotated sprite layer
+        vdp2.hiFrame = vdp1.hires.active && !vdpState.regs2.TVMD.IsInterlaced() &&
+                       !vdp2.cpuCommonRenderParams.spriteParams.rotate;
+
         VDP2CalcAccessPatterns();
         VDP2InitNBGs();
 
@@ -4566,6 +5223,20 @@ struct Direct3D12VDPRenderer::Impl {
         cmdList->SetComputeRootDescriptorTable(1, frameCtx.drawSpriteDescs.GetGPUHandle());
         cmdList->Dispatch((HRes + 31) / 32, numLines, enhancements.transparentMeshes ? 2 : 1);
 
+        if (vdp2.hiFrame) {
+            // Hi-res sprite layer from the hi-res VDP1 framebuffer
+            const uint32 S = vdp1.hires.scale;
+            BufferToSRV(vdp1.hires.fbram.GetPointer());
+            TextureToUAV(vdp2.hiSpriteTexture.GetPointer());
+            TextureToUAV(vdp2.hiSpriteAttrsTexture.GetPointer());
+            barrierTracker.Flush(cmdList);
+            VDP2CommonRenderParams params = vdp2.cpuCommonRenderParams;
+            params.enhancements.fbScale = S;
+            cmdList->SetComputeRoot32BitConstants(0, sizeof(params) / sizeof(uint32), &params, 0);
+            cmdList->SetComputeRootDescriptorTable(1, frameCtx.hiDrawSpriteDescs.GetGPUHandle());
+            cmdList->Dispatch((HRes * S + 31) / 32, numLines * S, enhancements.transparentMeshes ? 2 : 1);
+        }
+
         // ---------------------------------------------------------------------
 
         // Transition resources for drawing background layers
@@ -4598,6 +5269,18 @@ struct Direct3D12VDPRenderer::Impl {
                                               &vdp2.cpuCommonRenderParams, 0);
         cmdList->SetComputeRootDescriptorTable(1, frameCtx.drawBGsDescs.GetGPUHandle());
         cmdList->Dispatch(HRes / 32, numLines, 1);
+
+        if (vdp2.hiFrame && (vdpState.regs2.bgEnabled[4] || vdpState.regs2.bgEnabled[5])) {
+            // Hi-res rotation layers, sampled at sub-pixel positions
+            const uint32 S = vdp1.hires.scale;
+            TextureToUAV(vdp2.hiRBGTexture.GetPointer());
+            barrierTracker.Flush(cmdList);
+            VDP2CommonRenderParams params = vdp2.cpuCommonRenderParams;
+            params.enhancements.fbScale = S;
+            cmdList->SetComputeRoot32BitConstants(0, sizeof(params) / sizeof(uint32), &params, 0);
+            cmdList->SetComputeRootDescriptorTable(1, frameCtx.hiDrawBGsDescs.GetGPUHandle());
+            cmdList->Dispatch((HRes * S + 31) / 32, numLines * S, 1);
+        }
     }
 
     void VDP2ComposeLines(uint32 y) {
@@ -4643,6 +5326,20 @@ struct Direct3D12VDPRenderer::Impl {
         cmdList->SetComputeRootSignature(vdp2.composeRootSig.GetPointer());
         cmdList->SetComputeRoot32BitConstants(0, sizeof(vdp2.cpuCommonRenderParams) / sizeof(uint32),
                                               &vdp2.cpuCommonRenderParams, 0);
+        if (vdp2.hiFrame) {
+            const uint32 S = vdp1.hires.scale;
+            TextureToSRV(vdp2.hiSpriteTexture.GetPointer());
+            TextureToSRV(vdp2.hiSpriteAttrsTexture.GetPointer());
+            TextureToSRV(vdp2.hiRBGTexture.GetPointer());
+            TextureToUAV(vdp2.hiCompositeTexture.GetPointer());
+            barrierTracker.Flush(cmdList);
+            VDP2CommonRenderParams params = vdp2.cpuCommonRenderParams;
+            params.enhancements.fbScale = S;
+            cmdList->SetComputeRoot32BitConstants(0, sizeof(params) / sizeof(uint32), &params, 0);
+            cmdList->SetComputeRootDescriptorTable(1, frameCtx.hiComposeDescs.GetGPUHandle());
+            cmdList->Dispatch((HRes * S + 31) / 32, numLines * S, 1);
+            return;
+        }
         cmdList->SetComputeRootDescriptorTable(1, frameCtx.composeDescs.GetGPUHandle());
         cmdList->Dispatch((HRes + 31) / 32, numLines, 1);
     }
@@ -4686,8 +5383,40 @@ struct Direct3D12VDPRenderer::Impl {
 
         // Request a frame from the frontend
         // TODO: consider adding support for GPU waits
+        if (vdp2.hiFrame) {
+            const uint32 S = vdp1.hires.scale;
+            ID3D12Resource *hiTarget =
+                hwCallbacks.FrameCopyRequest(computeFence.GetPointer(), frames.GetNextFenceValue(), HRes, VRes, S);
+            if (hiTarget != nullptr) {
+                barrierTracker.TransitionTexture(vdp2.hiCompositeTexture.GetPointer(),
+                                                 D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_BARRIER_SYNC_COPY,
+                                                 D3D12_BARRIER_ACCESS_COPY_SOURCE, D3D12_BARRIER_LAYOUT_COPY_SOURCE);
+                barrierTracker.Flush(cmdList);
+                const D3D12_TEXTURE_COPY_LOCATION dstLoc{
+                    .pResource = hiTarget,
+                    .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                    .SubresourceIndex = 0,
+                };
+                const D3D12_TEXTURE_COPY_LOCATION srcLoc{
+                    .pResource = vdp2.hiCompositeTexture.GetPointer(),
+                    .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                    .SubresourceIndex = 0,
+                };
+                const D3D12_BOX srcBox{
+                    .left = 0,
+                    .top = 0,
+                    .front = 0,
+                    .right = HRes * S,
+                    .bottom = VRes * S,
+                    .back = 1,
+                };
+                cmdList->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, &srcBox);
+            }
+        }
         ID3D12Resource *copyTarget =
-            hwCallbacks.FrameCopyRequest(computeFence.GetPointer(), frames.GetNextFenceValue(), HRes, VRes, 1);
+            vdp2.hiFrame
+                ? nullptr
+                : hwCallbacks.FrameCopyRequest(computeFence.GetPointer(), frames.GetNextFenceValue(), HRes, VRes, 1);
         if (copyTarget != nullptr) {
             // Transition composited output texture to copy source
             barrierTracker.TransitionTexture(vdp2.compositeOutTexture.GetPointer(), D3D12_RESOURCE_STATE_COPY_SOURCE,

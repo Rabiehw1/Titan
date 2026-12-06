@@ -15,7 +15,8 @@ identical to the software renderer in `titan-rcompare`.
 | VDP1 polygons/sprites | Drawn a second time into a hi-res framebuffer (`hiFbram`, same layout as FBRAM, every size ×S²). |
 | Native FBRAM | Still drawn as today; the CPU (games) reads and writes it. |
 | VDP2 sprite layer | Sprite shader runs at S× over the hi-res display framebuffer. |
-| VDP2 NBG/RBG layers | Rendered at native resolution and sampled nearest (stage 3: RBG at S×). |
+| VDP2 NBG layers | Rendered at native resolution and sampled nearest. |
+| VDP2 RBG layers | Rendered at S× with sub-pixel rotation parameters (`g_hiRBGIn`, t9 in compose). |
 | Compose | Runs at S×; per-line parameters come from native line Y/S. |
 | Output | Composite texture is (W·S)×(H·S); the frontend display textures grow to match. |
 
@@ -52,9 +53,9 @@ frames with an unrotated sprite layer.
 
 | Stage | Vulkan | Direct3D 12 |
 |---|---|---|
-| 1. VDP1 hi-res framebuffer | done | not started |
-| 2. Sprite layer + compose, frontend, settings | done | frontend done; renderer not started |
-| 3. RBG layers at S× | not started | not started |
+| 1. VDP1 hi-res framebuffer | done | done (untested on hardware) |
+| 2. Sprite layer + compose, frontend, settings | done | done (untested on hardware) |
+| 3. RBG layers at S× | done | done (untested on hardware) |
 
 `titan-rcompare --scale N --hires DIR` checks a scaled renderer (comparison at block centres) and saves full-size
 frames.
