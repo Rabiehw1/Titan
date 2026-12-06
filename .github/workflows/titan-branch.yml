@@ -1,0 +1,268 @@
+name: Titan branch build
+
+# Builds pushes to branches other than main (work in progress) without
+# releasing them: the AVX2 Windows package, with titan-ipl.bin, is kept as a
+# workflow artifact for testing. main is built and released by
+# titan-release.yml.
+
+on:
+  push:
+    branches-ignore:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: titan-branch-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  VULKAN_SDK_VERSION: "1.4.357.0"
+
+jobs:
+  firmware:
+    name: Build and test the firmware
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: recursive
+    - name: Install SH binutils and build tools
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y binutils-sh-elf libgmp-dev libmpfr-dev libmpc-dev ninja-build clang
+        pip install --break-system-packages pycdlib
+    - name: Restore the SH-2 compiler
+      id: sh2gcc
+      uses: actions/cache@v4
+      with:
+        path: ~/sh-elf
+        key: sh-elf-gcc-13.3.0-m2-big-v1
+    # A C-only sh-elf GCC for big-endian SH-2 (firmware/README.md).
+    - name: Build the SH-2 compiler
+      if: steps.sh2gcc.outputs.cache-hit != 'true'
+      run: |
+        git clone --depth 1 --branch releases/gcc-13.3.0 https://github.com/gcc-mirror/gcc "$RUNNER_TEMP/gcc"
+        mkdir "$RUNNER_TEMP/gcc-build" && cd "$RUNNER_TEMP/gcc-build"
+        "$RUNNER_TEMP/gcc/configure" --target=sh-elf --prefix="$HOME/sh-elf" \
+          --with-as=/usr/bin/sh-elf-as --with-ld=/usr/bin/sh-elf-ld --enable-languages=c \
+          --disable-nls --disable-shared --disable-threads --disable-libssp --disable-libquadmath \
+          --disable-libgomp --disable-libatomic --without-headers --with-newlib \
+          --with-multilib-list=m2 --with-endian=big --disable-werror
+        make -j"$(nproc)" all-gcc all-target-libgcc
+        make install-gcc install-target-libgcc
+    - name: Build the firmware and the test disc
+      run: |
+        export PATH="$HOME/sh-elf/bin:$PATH"
+        make -C firmware
+        make -C firmware/tests/bootdisc
+    - name: Build the test runner
+      run: |
+        cmake -B build-fw -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
+          -DCMAKE_CXX_COMPILER=clang++ -DYmir_LIBRARY_ONLY=ON -DYmir_ENABLE_TESTS=OFF \
+          -DYmir_ENABLE_DEVLOG=OFF -DYmir_DEV_BUILD=OFF -DYmir_ENABLE_IPO=OFF -DTitan_FIRMWARE_TOOLS=ON
+        cmake --build build-fw --target fwrun
+    - name: Boot the test disc
+      run: firmware/tests/run_bootdisc.sh build-fw/firmware/tools/fwrun firmware/build/titan-ipl.bin firmware/tests/bootdisc/build/bootdisc.iso
+    - uses: actions/upload-artifact@v4
+      with:
+        name: titan-firmware
+        path: firmware/build/titan-ipl.bin
+
+  windows:
+    name: Build Windows ${{ matrix.variant.name }}
+    # Runs alongside the firmware job; publish adds titan-ipl.bin to the zips.
+    needs: firmware
+    runs-on: windows-2025
+    # The standard build runs on any x86-64 PC; the AVX2 build is faster on
+    # processors that have AVX2, and Arcadia picks it for them.
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - name: x86-64 AVX2
+            asset: windows-x86_64-avx2
+            triplet: x64-win-llvm-avx2-static-md
+            avx2: "ON"
+    env:
+      VERSION: 0.0.0-${{ github.ref_name }}
+      ASSET: ${{ matrix.variant.asset }}
+    steps:
+    # MASM for lzma
+    - name: Set up MASM
+      uses: glslang/setup-masm@bd171b9b0a619ff6237c164fab5fb920cc579889 # v1.4
+
+    # The MSVC STL on this image needs a newer Clang than the one installed.
+    - name: Install newer LLVM/Clang
+      run: choco install llvm --version=23.1.3 -y
+
+    - name: Set up Vulkan SDK
+      uses: jakoch/install-vulkan-sdk-action@d17de7e2f5e50efb5d2123efed18497d3c58c533 # v1.7.0
+      with:
+        vulkan_version: ${{ env.VULKAN_SDK_VERSION }}
+        cache: true
+
+    - uses: actions/checkout@v4
+      with:
+        submodules: recursive
+
+    - name: Bootstrap vcpkg
+      shell: pwsh
+      run: ${{ github.workspace }}/vcpkg/bootstrap-vcpkg.bat
+
+    - name: vcpkg version
+      id: vcpkg-commit
+      shell: bash
+      run: echo "sha=$(git -C vcpkg rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+    # Restored here and saved right after configuring, so the dependencies
+    # (built during configure) are kept even when the Titan build fails.
+    - name: Restore vcpkg cache
+      id: vcpkg-cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ github.workspace }}/vcpkg_cache
+        key: titan-${{ matrix.variant.asset }}-vcpkg-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-triplets/**') }}
+        restore-keys: titan-${{ matrix.variant.asset }}-vcpkg-
+
+    # Ymir's own Windows setup (x64-win-llvm-static-md: static libraries,
+    # shared C runtime; the Vulkan SDK's SPIRV-Tools only comes that way).
+    # The package carries the Visual C++ runtime DLLs instead. Update checks
+    # are off: Arcadia installs Titan's updates.
+    # Values with dots are quoted: PowerShell splits an unquoted -Dname=0.1.6 at
+    # the first dot.
+    # The installed dependency tree too, so configuring skips unpacking every
+    # port again (the binary cache above still covers a miss).
+    - name: Restore installed dependencies
+      id: vcpkg-installed
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ github.workspace }}/build/vcpkg_installed
+        key: titan-${{ matrix.variant.asset }}-installed-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-triplets/**', '.gitmodules') }}-${{ steps.vcpkg-commit.outputs.sha }}
+
+    - name: Configure CMake
+      env:
+        VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/vcpkg_cache,readwrite'
+        CXX: clang
+        CC: clang
+      run: >
+        cmake -B build
+        -DCMAKE_CXX_COMPILER=clang
+        -DCMAKE_C_COMPILER=clang
+        -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake
+        -DVCPKG_TARGET_TRIPLET=${{ matrix.variant.triplet }}
+        -DBUILD_SHARED_LIBS=OFF
+        -DYmir_AVX2=${{ matrix.variant.avx2 }}
+        -DYmir_ENABLE_IPO=ON
+        -DYmir_ENABLE_DEVLOG=OFF
+        -DYmir_ENABLE_IMGUI_DEMO=OFF
+        -DYmir_ENABLE_UPDATE_CHECKS=OFF
+        -DYmir_ENABLE_SANDBOX=OFF
+        -DYmir_ENABLE_YMDASM=OFF
+        -DYmir_ENABLE_TESTS=OFF
+        -DYmir_EXTRA_INLINING=ON
+        -DYmir_DEV_BUILD=OFF
+        -DYmir_LIBRARY_ONLY=OFF
+        "-DTitan_VERSION=${{ env.VERSION }}"
+        "-DTitan_COMMIT=${{ github.sha }}"
+        -S ${{ github.workspace }}
+        -G Ninja
+
+    - name: Save vcpkg cache
+      if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ github.workspace }}/vcpkg_cache
+        key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+
+    - name: Save installed dependencies
+      if: steps.vcpkg-installed.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ github.workspace }}/build/vcpkg_installed
+        key: ${{ steps.vcpkg-installed.outputs.cache-primary-key }}
+
+    - name: Build
+      env:
+        CXX: clang
+        CC: clang
+      run: cmake --build build --config Release --parallel
+
+    - name: Check the build answers to its version
+      shell: bash
+      run: |
+        test -f build/apps/ymir-sdl3/titan.exe
+        echo "Version strings in titan.exe:"
+        grep -a -o "Titan [0-9][0-9A-Za-z.+-]*" build/apps/ymir-sdl3/titan.exe | sort -u || true
+        grep -a -q -F "Titan ${VERSION}" build/apps/ymir-sdl3/titan.exe
+
+    - name: Get gamecontrollerdb.txt
+      uses: actions/checkout@v4
+      with:
+        repository: mdqinc/SDL_GameControllerDB
+        sparse-checkout: |
+          gamecontrollerdb.txt
+          LICENSE
+        sparse-checkout-cone-mode: false
+        path: gcdb
+
+    - uses: actions/download-artifact@v4
+      with:
+        name: titan-firmware
+        path: firmware-build
+
+    - name: Package
+      shell: pwsh
+      run: |
+        $pkg = Join-Path (Get-Location) "package"
+        $licenses = Join-Path $pkg "licenses"
+        New-Item -ItemType Directory -Force -Path $licenses | Out-Null
+        Get-ChildItem -Recurse -Path "build\vcpkg_installed" -Filter copyright |
+          ForEach-Object {
+            $port = Split-Path $_.DirectoryName -Leaf
+            Copy-Item $_.FullName (Join-Path $licenses "$port-LICENSE.txt") -Force
+          }
+        Copy-Item -Path ".\apps\ymir-sdl3\res\licenses\*"                     -Destination "$licenses\" -Recurse
+        Copy-Item -Path ".\vendor\concurrentqueue\concurrentqueue\LICENSE.md" -Destination "$licenses\concurrentqueue-LICENSE.md"
+        Copy-Item -Path ".\vendor\dr_libs\LICENSE"                            -Destination "$licenses\dr_libs-LICENSE"
+        Copy-Item -Path ".\vendor\imgui\imgui\LICENSE.txt"                    -Destination "$licenses\imgui-LICENSE.txt"
+        Copy-Item -Path ".\vendor\libchdr\libchdr\LICENSE.txt"                -Destination "$licenses\libchdr-LICENSE.txt"
+        Copy-Item -Path ".\vendor\lz4\lz4\lib\LICENSE"                        -Destination "$licenses\lz4-LICENSE"
+        Copy-Item -Path ".\vendor\mio\LICENSE"                                -Destination "$licenses\mio-LICENSE"
+        Copy-Item -Path ".\vendor\stb\stb\LICENSE"                            -Destination "$licenses\stb-LICENSE"
+        Copy-Item -Path ".\vendor\xxHash\xxHash\LICENSE"                      -Destination "$licenses\xxHash-LICENSE"
+        Copy-Item -Path ".\gcdb\LICENSE"                                      -Destination "$licenses\SDL_GameControllerDB-LICENSE"
+        Copy-Item -Path ".\LICENSE"                                           -Destination "$pkg\LICENSE.txt"
+        Copy-Item -Path ".\gcdb\gamecontrollerdb.txt"                         -Destination "$pkg\gamecontrollerdb.txt"
+        Copy-Item -Path ".\README.md"                                         -Destination "$pkg\README.md"
+        Copy-Item -Path ".\build\apps\ymir-sdl3\titan.exe"                    -Destination "$pkg\titan.exe"
+        Copy-Item -Path ".\build\tools\rcompare\titan-rcompare.exe"           -Destination "$pkg\titan-rcompare.exe"
+
+        Invoke-WebRequest -Uri "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip" -OutFile dxc.zip
+        Expand-Archive -Path dxc.zip -DestinationPath .\dxc
+        Copy-Item -Path ".\dxc\bin\x64\dxcompiler.dll" -Destination "$pkg\"
+        Copy-Item -Path ".\dxc\bin\x64\dxil.dll"       -Destination "$pkg\"
+
+        # The Visual C++ runtime, app-local, so no Redistributable install is needed.
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+        $crt = Get-ChildItem -Directory "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT" |
+          Where-Object { $_.FullName -notmatch '\\onecore\\' } |
+          Sort-Object FullName | Select-Object -Last 1
+        if (-not $crt) { throw "Visual C++ runtime DLLs not found under $vs" }
+        Write-Host "Visual C++ runtime from $($crt.FullName)"
+        Copy-Item -Path "$($crt.FullName)\*.dll" -Destination "$pkg\"
+
+        Copy-Item -Path ".\firmware-build\titan-ipl.bin" -Destination "$pkg\titan-ipl.bin"
+
+        # titan.exe sits at the top of the zip, where Arcadia looks for it.
+        Push-Location $pkg
+        7z a "..\titan-$env:VERSION-$env:ASSET.zip" .
+        Pop-Location
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: titan-${{ matrix.variant.asset }}
+        path: titan-${{ env.VERSION }}-${{ matrix.variant.asset }}.zip

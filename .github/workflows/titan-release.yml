@@ -272,6 +272,7 @@ jobs:
         Copy-Item -Path ".\gcdb\gamecontrollerdb.txt"                         -Destination "$pkg\gamecontrollerdb.txt"
         Copy-Item -Path ".\README.md"                                         -Destination "$pkg\README.md"
         Copy-Item -Path ".\build\apps\ymir-sdl3\titan.exe"                    -Destination "$pkg\titan.exe"
+        Copy-Item -Path ".\build\tools\rcompare\titan-rcompare.exe"           -Destination "$pkg\titan-rcompare.exe"
 
         Invoke-WebRequest -Uri "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip" -OutFile dxc.zip
         Expand-Archive -Path dxc.zip -DestinationPath .\dxc
