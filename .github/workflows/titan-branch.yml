@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   VULKAN_SDK_VERSION: "1.4.357.0"
@@ -256,6 +256,7 @@ jobs:
         Copy-Item -Path "$($crt.FullName)\*.dll" -Destination "$pkg\"
 
         Copy-Item -Path ".\firmware-build\titan-ipl.bin" -Destination "$pkg\titan-ipl.bin"
+        Copy-Item -Path ".\tools\rcompare\run-tests.bat" -Destination "$pkg\run-tests.bat"
 
         # titan.exe sits at the top of the zip, where Arcadia looks for it.
         Push-Location $pkg
@@ -266,3 +267,26 @@ jobs:
       with:
         name: titan-${{ matrix.variant.asset }}
         path: titan-${{ env.VERSION }}-${{ matrix.variant.asset }}.zip
+
+  # A pre-release per branch (tag test-<branch>), replaced on every build, so
+  # test builds can be downloaded without signing in. Arcadia only installs
+  # the latest regular release and never picks these up.
+  publish-test:
+    name: Publish test pre-release
+    needs: windows
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: test-${{ github.ref_name }}
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: titan-windows-*
+        merge-multiple: true
+        path: release
+    - name: Replace the pre-release
+      run: |
+        gh release delete "$TAG" -R "${{ github.repository }}" --cleanup-tag --yes 2>/dev/null || true
+        gh release create "$TAG" release/*.zip -R "${{ github.repository }}" --target "${{ github.sha }}" \
+          --prerelease --latest=false --title "Test build: ${{ github.ref_name }} (${GITHUB_SHA::7})" \
+          --notes "Work-in-progress build of the ${{ github.ref_name }} branch for testing. Not installed by Arcadia."
