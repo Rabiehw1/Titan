@@ -43,30 +43,41 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     const FBRAMWrite write = g_fbramWrites[index];
 
     if (kFBScale > 1) {
-        // Hi-res framebuffer: the write covers two native 16-bit pixels; apply it to both S×S blocks.
-        // (Hi-res drawing is only used with 16-bit pixels and without double-density interlace.)
+        // Hi-res framebuffer: the write covers two 16-bit or four 8-bit native pixels; apply each one's bytes to its
+        // S×S block. Works byte by byte through 32-bit read-modify-writes; a thread owns whole hi-res words because
+        // the blocks of the pixels in one write are contiguous and start word-aligned.
+        // (Hi-res drawing is not used with double-density interlace.)
+        const bool pixel8 = BitTest(g_commonParams.displayParams, 2);
+        const uint bytesPerPixel = pixel8 ? 1u : 2u;
         const uint nativeW = 512u << BitExtract(g_commonParams.displayParams, 0, 1);
-        const uint px = write.address >> 1u;
-        const uint2 native = uint2(px % nativeW, px / nativeW);
-        const uint hiW = nativeW * kFBScale;
+        const uint rowBytes = nativeW * bytesPerPixel;
+        const uint nativeX = (write.address % rowBytes) / bytesPerPixel;
+        const uint nativeY = write.address / rowBytes;
+        const uint pixelsPerWrite = 4u / bytesPerPixel;
+        const uint hiRowBytes = rowBytes * kFBScale;
+        const uint spanBytes = 4u * kFBScale; // hi-res bytes covered in each row
         for (uint j = 0; j < kFBScale; ++j) {
-            const uint rowBase = (native.y * kFBScale + j) * hiW + native.x * kFBScale;
-            for (uint i = 0; i < kFBScale; ++i) {
-                // Word i covers hi-res pixels 2i and 2i+1 of the two blocks laid side by side
-                const uint hiPx = rowBase + i * 2u;
-                const uint addr = drawFBOffset + hiPx * 2u;
-                // Pixel 2i belongs to the first native pixel if 2i < S; pixel 2i+1 if 2i+1 < S
-                const uint and0 = (i * 2u < kFBScale) ? (write.andMask & 0xFFFFu) : (write.andMask >> 16u);
-                const uint or0 = (i * 2u < kFBScale) ? (write.orMask & 0xFFFFu) : (write.orMask >> 16u);
-                const uint and1 = (i * 2u + 1u < kFBScale) ? (write.andMask & 0xFFFFu) : (write.andMask >> 16u);
-                const uint or1 = (i * 2u + 1u < kFBScale) ? (write.orMask & 0xFFFFu) : (write.orMask >> 16u);
+            const uint rowBase = drawFBOffset + (nativeY * kFBScale + j) * hiRowBytes + nativeX * kFBScale * bytesPerPixel;
+            for (uint w = 0; w < kFBScale; ++w) {
+                const uint addr = rowBase + w * 4u;
+                uint andMask = 0;
+                uint orMask = 0;
+                for (uint k = 0; k < 4; ++k) {
+                    // Hi-res byte (w*4 + k) of the row belongs to native pixel p, byte b of that pixel
+                    const uint hiByte = w * 4u + k;
+                    const uint p = (hiByte / bytesPerPixel) / kFBScale;
+                    const uint b = hiByte % bytesPerPixel;
+                    const uint srcShift = (p * bytesPerPixel + b) * 8u;
+                    andMask |= ((write.andMask >> srcShift) & 0xFFu) << (k * 8u);
+                    orMask |= ((write.orMask >> srcShift) & 0xFFu) << (k * 8u);
+                }
                 uint hiValue = g_fbramOut.Load(addr);
-                hiValue &= and0 | (and1 << 16u);
-                hiValue |= or0 | (or1 << 16u);
+                hiValue &= andMask;
+                hiValue |= orMask;
                 g_fbramOut.Store(addr, hiValue);
                 if (transparentMeshes) {
                     uint meshValue = g_fbramOut.Load(addr + kVDP1FBRAMSize * 2);
-                    meshValue &= and0 | (and1 << 16u);
+                    meshValue &= andMask;
                     g_fbramOut.Store(addr + kVDP1FBRAMSize * 2, meshValue);
                 }
             }

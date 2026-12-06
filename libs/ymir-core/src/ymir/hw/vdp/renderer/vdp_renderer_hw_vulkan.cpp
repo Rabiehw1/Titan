@@ -344,8 +344,10 @@ struct VulkanVDPRenderer::Impl {
         struct HiRes {
             /// @brief Scale of the allocated buffers (1 = not allocated).
             uint32 scale = 1;
-            /// @brief Whether hi-res drawing is in effect (scale > 1, 16-bit pixels, no double-density interlace).
+            /// @brief Whether hi-res drawing is in effect (scale > 1, no double-density interlace).
             bool active = false;
+            /// @brief Pixel size the hi-res framebuffer was last laid out for.
+            bool pixel8Bits = false;
 
             /// @brief Hi-res framebuffer (same layout as FBRAM, every size times scale squared).
             vkc::Resource fbram;
@@ -2099,7 +2101,13 @@ struct VulkanVDPRenderer::Impl {
     void HiResUpdateActive() {
         auto &hires = vdp1.hires;
         const auto &display = vdp1.cpuCommonRenderParams.displayParams;
-        const bool active = hires.scale > 1 && !display.pixel8Bits && !display.doubleDensity;
+        const bool active = hires.scale > 1 && !display.doubleDensity;
+        if (active && hires.active && display.pixel8Bits != hires.pixel8Bits) {
+            // Pixel size changed: the hi-res framebuffer layout follows native FBRAM
+            hires.pixel8Bits = display.pixel8Bits;
+            HiResRebuild();
+        }
+        hires.pixel8Bits = display.pixel8Bits;
         if (active && !hires.active) {
             hires.active = true;
             HiResRebuild();
@@ -2114,13 +2122,15 @@ struct VulkanVDPRenderer::Impl {
             return;
         }
         const VDP1CommonRenderParams params = HiResParams();
-        const uint32 hiW = 512 * hires.scale;
-        const uint32 hiH = 256 * hires.scale;
+        // One thread per hi-res 32-bit word; native rows are 1 KiB in every 16-bit and 8-bit mode used here
+        const uint32 rowBytes = (512u << params.displayParams.fbSizeH) * (params.displayParams.pixel8Bits ? 1u : 2u);
+        const uint32 hiW = rowBytes * hires.scale / 4u;
+        const uint32 hiH = (256u * 1024u / rowBytes) * hires.scale;
         cmdList->SetPipelineState(vdp1.upscalePSO.GetPointer());
         cmdList->SetComputeRootSignature(vdp1.upscaleRootSig.GetPointer());
         cmdList->SetComputeRoot32BitConstants(0, sizeof(params) / sizeof(uint32), &params, 0);
         cmdList->SetComputeRootDescriptorTable(1, hires.upscaleDescs.GetGPUHandle());
-        cmdList->Dispatch((hiW / 2 + 31) / 32, (hiH + 7) / 8, enhancements.transparentMeshes ? 4 : 2);
+        cmdList->Dispatch((hiW + 31) / 32, (hiH + 7) / 8, enhancements.transparentMeshes ? 4 : 2);
     }
 
     /// @brief Erases the hi-res framebuffer with the current erase parameters.
@@ -2344,7 +2354,8 @@ struct VulkanVDPRenderer::Impl {
                 const vkc::DescriptorTable &tbl =
                     isMergerOIT ? frameCtx.hiOutputMergerOITDescs : frameCtx.hiOutputMergerDescs;
                 const VDP1Regs &regs1 = vdpState.regs1;
-                const uint32 mergeW = regs1.tvmr.fbSizeH * S / 2u; // 16-bit pixels, two per entry
+                const uint32 pixelsPerEntry = regs1.tvmr.pixel8Bits ? 4u : 2u; // each entry is 32 bits
+                const uint32 mergeW = regs1.tvmr.fbSizeH * S / pixelsPerEntry;
                 const uint32 mergeH = regs1.tvmr.fbSizeV * S;
                 cmdList->SetPipelineState(frameCtx.outputMergerPSOs[vdp1.currOutputMergerShaderIndex].GetPointer());
                 cmdList->SetComputeRootSignature(mergeRootSig.GetPointer());
