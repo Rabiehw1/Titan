@@ -34,6 +34,9 @@ cbuffer RenderParamsBuffer : register(b0) {
     CommonRenderParams g_commonParams;
 }
 
+// Internal resolution scale of the framebuffer being drawn (1 = native)
+static const uint kFBScale = max(BitExtract(g_commonParams.enhancements, 4, 4), 1u);
+
 #if POLYSPEC_MERGE_MODE == POLYSPEC_SHADING_MODE_OIT
 StructuredBuffer<OITFragment> g_fragments : register(t1);
 
@@ -50,7 +53,7 @@ RWStructuredBuffer<uint> g_internalSpriteOut : register(u2);
 static const uint2 fbSize = uint2(
     512u << BitExtract(g_commonParams.displayParams, 0, 1),
     256u << BitExtract(g_commonParams.displayParams, 1, 1)
-);
+) * kFBScale;
 static const bool pixel8Bits = BitTest(g_commonParams.displayParams, 2);
 static const uint drawFB = BitExtract(g_commonParams.displayParams, 7, 1);
 

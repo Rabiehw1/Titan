@@ -8,6 +8,9 @@
 //   --out <dir>           where the report and pictures go (default rcompare-out)
 //   --shots N             most mismatching frames to save as pictures (default 20)
 //   --mesh 1              enable the "transparent meshes" enhancement on both
+//   --scale N             internal resolution scale of the GPU renderer under test
+//                         (frames are compared at the block centres; --hires
+//                         DIR also saves every --hires-every'th frame at full size)
 //   --deinterlace 1       enable the deinterlace enhancement on both
 //   --reference sw        compare two software renderers (checks that the two
 //                         machines stay in step; needs no GPU)
@@ -356,7 +359,7 @@ struct VulkanCapture {
         return std::nullopt;
     }
 
-    bool Init(int deviceIndex, std::string &error) {
+    bool Init(int deviceIndex, uint32_t scale, std::string &error) {
         VULKAN_HPP_DEFAULT_DISPATCHER.init(loader.getProcAddress<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr"));
         const vk::ApplicationInfo app{
             .pApplicationName = "titan-rcompare",
@@ -438,7 +441,7 @@ struct VulkanCapture {
         const vk::ImageCreateInfo imageInfo{
             .imageType = vk::ImageType::e2D,
             .format = vk::Format::eR8G8B8A8Unorm,
-            .extent = {ymir::vdp::kMaxResH, ymir::vdp::kMaxResV, 1},
+            .extent = {ymir::vdp::kMaxResH * scale, ymir::vdp::kMaxResV * scale, 1},
             .mipLevels = 1,
             .arrayLayers = 1,
             .samples = vk::SampleCountFlagBits::e1,
@@ -458,7 +461,7 @@ struct VulkanCapture {
         (void)device.bindImageMemory(target, targetMemory, 0);
 
         // Readback buffer
-        const vk::DeviceSize size = vk::DeviceSize(ymir::vdp::kMaxResH) * ymir::vdp::kMaxResV * 4;
+        const vk::DeviceSize size = vk::DeviceSize(ymir::vdp::kMaxResH) * ymir::vdp::kMaxResV * 4 * scale * scale;
         readback = device.createBuffer({.size = size, .usage = vk::BufferUsageFlagBits::eTransferDst}).value;
         const auto bufferReq = device.getBufferMemoryRequirements(readback);
         const auto hostType =
@@ -626,6 +629,8 @@ int main(int argc, char **argv) {
     int vkDevice = -1;
     unsigned frames = 3600, maxShots = 20;
     bool mesh = false, deinterlace = false;
+    uint32_t scale = 1, hiresEvery = 300;
+    std::string hiresDir;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string a = argv[i], v = argv[i + 1];
         if (a == "--ipl") {
@@ -638,6 +643,12 @@ int main(int argc, char **argv) {
             outDir = v;
         } else if (a == "--shots") {
             maxShots = unsigned(std::stoul(v));
+        } else if (a == "--scale") {
+            scale = std::max(1, std::stoi(v));
+        } else if (a == "--hires") {
+            hiresDir = v;
+        } else if (a == "--hires-every") {
+            hiresEvery = std::max(1, std::stoi(v));
         } else if (a == "--mesh") {
             mesh = v != "0";
         } else if (a == "--deinterlace") {
@@ -692,7 +703,7 @@ int main(int argc, char **argv) {
 #if YMIR_PLATFORM_HAS_VULKAN
     VulkanCapture vkCapture;
     if (useVK) {
-        if (!vkCapture.Init(vkDevice, error)) {
+        if (!vkCapture.Init(vkDevice, scale, error)) {
             std::fprintf(stderr, "Vulkan: %s\n", error.c_str());
             return 1;
         }
@@ -702,6 +713,7 @@ int main(int argc, char **argv) {
             return 1;
         }
         test->VDP.SetVulkanFrameCopyRequestCallback({&vkCapture, VulkanCapture::OnRequest});
+        test->VDP.ModifyEnhancements([&](ymir::vdp::config::Enhancements &e) { e.resolutionScale = scale; });
     }
 #else
     if (useVK) {
@@ -755,6 +767,26 @@ int main(int argc, char **argv) {
 #endif
         if (!refFrame.fresh || !testFrame.fresh) {
             continue;
+        }
+        if (scale > 1 && testFrame.width == refFrame.width * scale && testFrame.height == refFrame.height * scale) {
+            if (!hiresDir.empty() && g_frameNo % hiresEvery == 0) {
+                char base[64];
+                std::snprintf(base, sizeof(base), "/%05u-hires.png", g_frameNo);
+                SaveRGB(hiresDir + base, testFrame);
+            }
+            // Compare at the centre of each block
+            Frame down;
+            down.width = refFrame.width;
+            down.height = refFrame.height;
+            down.pixels.resize(size_t(down.width) * down.height);
+            for (uint32_t y = 0; y < down.height; y++) {
+                for (uint32_t x = 0; x < down.width; x++) {
+                    down.pixels[size_t(y) * down.width + x] =
+                        testFrame.pixels[size_t(y * scale + scale / 2) * testFrame.width + x * scale + scale / 2];
+                }
+            }
+            down.fresh = true;
+            testFrame = std::move(down);
         }
         compared++;
         uint64_t count = 0;

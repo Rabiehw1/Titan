@@ -22,6 +22,9 @@ Buffer<uint4> g_lnclBackIn : register(t3);
 Texture2DArray<uint4> g_rbgLineColorIn : register(t4);
 Texture2DArray<uint> g_spriteAttrsIn : register(t5);
 Texture2D<uint> g_colorCalcWindowIn : register(t6);
+// Hi-res sprite layer and attributes (slices 0 = sprite, 1 = mesh); used when kScale > 1
+Texture2DArray<uint4> g_hiSpriteIn : register(t7);
+Texture2DArray<uint> g_hiSpriteAttrsIn : register(t8);
 
 VK_IMAGE_FORMAT("rgba8") RWTexture2D<float4> g_compositeOut : register(u1);
 
@@ -55,6 +58,11 @@ static const uint kSpriteCCCondColorMSB = 3;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Parameters
+
+// Internal resolution scale (> 1: output is hi-res; sprite layers come from the hi-res textures)
+static const uint kScale = max(BitExtract(g_commonParams.enhancements, 4, 4), 1u);
+// Hi-res pixel being composed (when kScale > 1)
+static uint2 g_hiPos;
 
 static const uint interlaceMode = BitExtract(g_commonParams.displayParams, 2, 2);
 static const uint oddField = BitExtract(g_commonParams.displayParams, 4, 1);
@@ -106,6 +114,22 @@ bool IsBGLayerEnabled(uint bgLayer) {
 
 bool IsLayerEnabled(uint layer) {
     return BitTest(g_commonParams.layerParams, layer);
+}
+
+// Reads a layer at the native pixel `pos`, or the hi-res sprite layers at the current hi-res pixel
+uint4 LayerIn(uint2 pos, uint layer) {
+    if (kScale > 1 && layer >= kBGLayerSprite) {
+        return g_hiSpriteIn[uint3(g_hiPos, layer - kBGLayerSprite)];
+    }
+    return g_layerIn[uint3(pos, layer)];
+}
+
+// Reads sprite attributes at the native pixel `pos`, or at the current hi-res pixel
+uint SpriteAttrsIn(uint2 pos, uint index) {
+    if (kScale > 1) {
+        return g_hiSpriteAttrsIn[uint3(g_hiPos, index)];
+    }
+    return g_spriteAttrsIn[uint3(pos, index)];
 }
 
 uint GetBGLayerIndex(uint layer) {
@@ -164,11 +188,11 @@ bool IsColorCalcEnabled(uint layer, uint2 pos) {
     const bool restrictedColorCalc = BitTest(g_commonParams.layerParams, 24);
     if (layer == kLayerSprite) {
         // Sprites use condition modes based on priority or color MSB
-        const uint layerAttrs = g_layerIn[uint3(pos, kLayerIndexSprite)].a;
+        const uint layerAttrs = LayerIn(pos, kLayerIndexSprite).a;
         if (restrictedColorCalc && BitTest(layerAttrs, kPixelAttrBitSpecColorCalc)) {
             return false;
         }
-        const uint attrs = g_spriteAttrsIn[uint3(pos, 0)];
+        const uint attrs = SpriteAttrsIn(pos, 0);
         const uint priority = BitExtract(layerAttrs, 0, 3);
         const uint value = BitExtract(g_commonParams.spriteParams, 12, 3);
         const uint cond = BitExtract(g_commonParams.spriteParams, 15, 2);
@@ -186,7 +210,7 @@ bool IsColorCalcEnabled(uint layer, uint2 pos) {
     }
     // BG layers use the per-pixel special color calculation flag
     const uint bgLayer = GetBGLayerIndex(layer);
-    const uint attrs = g_layerIn[uint3(pos.xy, bgLayer)].a;
+    const uint attrs = LayerIn(pos.xy, bgLayer).a;
     if (restrictedColorCalc && BitTest(attrs, kPixelAttrBitPaletteFormat)) {
         return false;
     }
@@ -211,7 +235,7 @@ uint3 GetLineColor(uint layer, uint2 pos) {
 int GetColorCalcRatio(uint layer, uint2 pos) {
     switch (layer) {
         case kLayerSprite:
-            return BitExtract(g_spriteAttrsIn[uint3(pos, 0)], kSpriteAttrBitColorCalcRatio, 5);
+            return BitExtract(SpriteAttrsIn(pos, 0), kSpriteAttrBitColorCalcRatio, 5);
         case kLayerRBG0:
         case kLayerNBG0_RBG1:
         case kLayerNBG1_EXBG:
@@ -248,7 +272,7 @@ uint4 GetLayerOutput(uint layer, uint2 pos) {
         case kLayerNBG1_EXBG:
         case kLayerNBG2:
         case kLayerNBG3:
-            return g_layerIn[uint3(pos.xy, GetBGLayerIndex(layer))];
+            return LayerIn(pos.xy, GetBGLayerIndex(layer));
         case kLayerBack:
             return g_lnclBackIn[GetLoResInputY(pos.y) + kMaxNormalResV];
         case kLayerLine:
@@ -307,7 +331,7 @@ uint3 Compose(uint2 basePos) {
 
         // Skip normal shadow sprite layer pixels
         if (layer == kLayerSprite) {
-            const uint spriteAttrs = g_spriteAttrsIn[uint3(pos, 0)];
+            const uint spriteAttrs = SpriteAttrsIn(pos, 0);
             if (BitExtract(spriteAttrs, kSpriteAttrBitSpecial, 2) != kSpriteDataNormal) {
                 continue;
             }
@@ -338,7 +362,7 @@ uint3 Compose(uint2 basePos) {
         const uint4 meshOutput = GetLayerOutput(kLayerMesh, pos);
         meshPixel = meshOutput.rgb;
         const Attributes meshAttrs = ToAttributes(meshOutput.a);
-        const uint meshSpriteAttrs = g_spriteAttrsIn[uint3(pos, 1)];
+        const uint meshSpriteAttrs = SpriteAttrsIn(pos, 1);
         if (meshAttrs.priority > 0 && BitExtract(meshSpriteAttrs, kSpriteAttrBitSpecial, 2) != kSpriteDataShadow) {
             for (uint i = 0; i < 3; i++) {
                 // The sprite layer has the highest priority on ties, so the priority check can be simplified.
@@ -435,7 +459,7 @@ uint3 Compose(uint2 basePos) {
     const uint4 spriteOutput = GetLayerOutput(kLayerSprite, pos);
     const uint spritePriority = BitExtract(spriteOutput.a, 0, 3);
     if (spritePriority >= layerPrios[0]) {
-        const uint spriteAttrs = g_spriteAttrsIn[uint3(pos, 0)];
+        const uint spriteAttrs = SpriteAttrsIn(pos, 0);
         const bool useSpriteWindow = BitTest(g_commonParams.spriteParams, 20);
         const bool isNormalShadow = BitExtract(spriteAttrs, kSpriteAttrBitSpecial, 2) == kSpriteDataShadow;
         const bool isMSBShadow = !useSpriteWindow && BitTest(spriteAttrs, kSpriteAttrBitShadowWindow);
@@ -488,6 +512,13 @@ uint3 Compose(uint2 basePos) {
 // TODO: 32 threads might be suboptimal on AMD GPUs
 [numthreads(32, 1, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID) {
+    if (kScale > 1) {
+        // Hi-res output: id.xy are hi-res pixels (no interlacing in this mode)
+        g_hiPos = uint2(id.x, id.y + g_commonParams.startY * kScale);
+        const uint3 hiColor = Compose(g_hiPos / kScale);
+        g_compositeOut[g_hiPos] = float4(hiColor / 255.0, 1.0f);
+        return;
+    }
     const uint2 drawCoord = uint2(id.x, id.y + g_commonParams.startY);
     const uint2 outCoord = uint2(drawCoord.x, GetOutputY(drawCoord.y));
     const uint3 outColor = Compose(drawCoord);

@@ -25,12 +25,19 @@ struct Enhancements {
     /// with half-transparency on top of other graphics.
     bool transparentMeshes = false;
 
+    /// @brief Internal resolution scale for GPU renderers (1 = native, up to `kMaxResolutionScale`).
+    /// VDP1 graphics and the sprite layer are drawn at this scale; other layers are scaled up from native resolution.
+    /// The software renderer ignores this setting.
+    uint32_t resolutionScale = 1;
+
+    static constexpr uint32_t kMaxResolutionScale = 5;
+
     /// @brief Determines if any enhancement is enabled:
     /// - `deinterlace` is set to `true`
     /// - `transparentMeshes` is set to `true`
     /// @return `true` if any enhancement is active, `false` otherwise
     bool AnyEnabled() const {
-        return deinterlace || transparentMeshes;
+        return deinterlace || transparentMeshes || resolutionScale > 1;
     }
 };
 

@@ -52,9 +52,14 @@ static const bool deinterlace = BitTest(g_commonParams.enhancements, 0);
 static const uint colorRAMMode = BitExtract(g_commonParams.displayParams, 6, 2);
 static const uint kCRAMAddressMask = colorRAMMode == 1 ? 0x7FF : 0x3FF;
 
-static const uint kSpriteFBBaseOffset = spriteDisplayFB * kVDP1FBRAMSize;
-static const uint kDeinterlaceFBBaseOffset = kVDP1FBRAMSize * 2;
-static const uint kVDP1MeshFBOffset = kVDP1FBRAMSize * 2 * 2;
+// Internal resolution scale: > 1 when rendering the hi-res sprite layer from the hi-res VDP1 framebuffer
+// (g_spriteFB, g_layerOut and g_spriteAttrsOut are then the hi-res resources; outputs go to slices 0 and 1)
+static const uint kScale = max(BitExtract(g_commonParams.enhancements, 4, 4), 1u);
+static const uint kScaledFBSize = kVDP1FBRAMSize * kScale * kScale;
+
+static const uint kSpriteFBBaseOffset = spriteDisplayFB * kScaledFBSize;
+static const uint kDeinterlaceFBBaseOffset = kScaledFBSize * 2;
+static const uint kVDP1MeshFBOffset = kScaledFBSize * 2 * 2;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Utilities
@@ -461,7 +466,7 @@ SpriteOutput DrawSprite(uint2 pos, uint2 outPos, uint index) {
             spritePos.y >>= 1;
         }
     }
-    const uint fbAddr = spritePos.x + spritePos.y * fbSize.x;
+    const uint fbAddr = spritePos.x + spritePos.y * fbSize.x * kScale;
 
     if (InsideWindows(outPos)) {
         return output;
@@ -533,10 +538,23 @@ SpriteOutput DrawSprite(uint2 pos, uint2 outPos, uint index) {
 // TODO: 32 threads might be suboptimal on AMD GPUs
 [numthreads(32, 1, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID) {
-    const uint2 drawCoord = uint2(id.x, id.y + g_commonParams.startY);
-    const uint2 outCoord = uint2(drawCoord.x, GetY(drawCoord.y));
-    const SpriteOutput output = DrawSprite(drawCoord, outCoord.xy, id.z);
-    g_layerOut[uint3(outCoord.xy, id.z + 6)] = output.layer;
+    uint2 drawCoord;
+    uint2 outCoord;
+    SpriteOutput output;
+    uint slice;
+    if (kScale > 1) {
+        // Hi-res: id.xy are hi-res pixels; windows are evaluated at the native pixel
+        const uint2 hiCoord = uint2(id.x, id.y + g_commonParams.startY * kScale);
+        output = DrawSprite(hiCoord, hiCoord / kScale, id.z);
+        outCoord = hiCoord;
+        slice = id.z;
+    } else {
+        drawCoord = uint2(id.x, id.y + g_commonParams.startY);
+        outCoord = uint2(drawCoord.x, GetY(drawCoord.y));
+        output = DrawSprite(drawCoord, outCoord.xy, id.z);
+        slice = id.z + 6;
+    }
+    g_layerOut[uint3(outCoord.xy, slice)] = output.layer;
     g_spriteAttrsOut[uint3(outCoord.xy, id.z)] =
         output.colorCalcRatio |
         ((output.colorMSB ? 1u : 0u) << kSpriteAttrBitColorMSB) |

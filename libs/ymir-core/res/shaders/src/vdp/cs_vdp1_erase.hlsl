@@ -9,6 +9,9 @@ cbuffer CommonRenderParamsBuffer : register(b0) {
     EraseParams g_eraseParams;
 }
 
+// Internal resolution scale of the framebuffer being drawn (1 = native)
+static const uint kFBScale = max(BitExtract(g_commonParams.enhancements, 4, 4), 1u);
+
 RWByteAddressBuffer g_fbramOut : register(u1);
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -37,27 +40,32 @@ static const uint eraseY3 = BitExtract(g_eraseParams.coords, 22, 9) << eraseScal
 [numthreads(32, 32, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID) {
     // VDP1 erase process writes 16-bit words, but this shader works on 32-bit units to avoid interlocked writes.
-    const uint2 pos = uint2(id.x * 2 + eraseX1, id.y + eraseY1);
+    const uint2 pos = uint2(id.x * 2 + eraseX1 * kFBScale, id.y + eraseY1 * kFBScale);
 
-    // Bail out if out of range
-    if (pos.x >= eraseX3 + 1 || pos.y > eraseY3 + 1) {
+    // Bail out if out of range (hi-res: the scaled rectangle covering the same native pixels)
+    if (kFBScale > 1) {
+        if (pos.x >= (eraseX3 + 1) * kFBScale || pos.y >= (eraseY3 + 2) * kFBScale) {
+            return;
+        }
+    } else if (pos.x >= eraseX3 + 1 || pos.y > eraseY3 + 1) {
         return;
     }
     // Bail out if pixel exceeds VBlank erase cycle limit
+    const uint2 nativePos = pos / kFBScale;
     bool partialWrite = false;
     if (vblankErase) {
-        if (pos.y > vblankEraseMaxY) {
+        if (nativePos.y > vblankEraseMaxY) {
             return;
         }
-        if (pos.y == vblankEraseMaxY && pos.x > vblankEraseMaxX) {
+        if (nativePos.y == vblankEraseMaxY && nativePos.x > vblankEraseMaxX) {
             return;
         }
         // A partial write occurs if the last VBlank erase occurs at an odd X coordinate.
         // This means we have to write only the first 16-bit word and leave the second word untouched.
-        partialWrite = pos.y == vblankEraseMaxY && pos.x + 1 > vblankEraseMaxX;
+        partialWrite = kFBScale == 1 && pos.y == vblankEraseMaxY && pos.x + 1 > vblankEraseMaxX;
     }
 
-    const uint address = drawFBOffset + ((pos.y << addressShift) + pos.x) * 2;
+    const uint address = drawFBOffset + ((pos.y << addressShift) * kFBScale + pos.x) * 2;
     const uint writeValue = BitExtract(g_eraseParams.erase, 0, 16);
     uint value;
     if (partialWrite) {

@@ -333,6 +333,45 @@ struct VulkanVDPRenderer::Impl {
 
         /// @brief Current action being processed on the VDP1 side.
         VDP1Action action = VDP1Action::None;
+
+        // ---------------------------------------------------------------------
+        // Hi-res drawing (internal resolution scale)
+        //
+        // VDP1 graphics are drawn a second time into a framebuffer scaled by `hires.scale` in each direction, using
+        // the same shaders with the scale passed in the enhancements parameter. Native FBRAM is still drawn for the
+        // CPU. See docs/resolution-scaling.md.
+
+        struct HiRes {
+            /// @brief Scale of the allocated buffers (1 = not allocated).
+            uint32 scale = 1;
+            /// @brief Whether hi-res drawing is in effect (scale > 1, 16-bit pixels, no double-density interlace).
+            bool active = false;
+
+            /// @brief Hi-res framebuffer (same layout as FBRAM, every size times scale squared).
+            vkc::Resource fbram;
+            vkc::View fbramSRV;
+            vkc::View fbramUAV;
+            /// @brief Hi-res internal sprite output buffer.
+            vkc::Resource internalOut;
+            vkc::View internalOutUAV;
+            /// @brief Hi-res OIT list heads buffer.
+            vkc::Resource oitHeads;
+            vkc::View oitHeadsUAV;
+
+            vkc::DescriptorTable eraseDescs;
+            vkc::DescriptorTable fbramWriteDescs;
+            vkc::DescriptorTable upscaleDescs;
+
+            /// @brief Expanded spans, prefix sums and commands of the current submission.
+            std::vector<VDP1SpanParams> spans;
+            std::vector<HLSLuint> prefixSums;
+            std::vector<VDP1CommandParams> cmds;
+        } hires;
+
+        /// @brief Compute shader that rebuilds the hi-res framebuffer from native FBRAM.
+        vk::ShaderModule upscaleShader;
+        vkc::RootSignature upscaleRootSig;
+        vkc::PipelineState upscalePSO;
     } vdp1;
 
     /// @brief Constructs a polygon drawing shader index from its variant options.
@@ -534,6 +573,19 @@ struct VulkanVDPRenderer::Impl {
         /// @brief Composited VDP2 output UAV (offline).
         vkc::View compositeOutUAV;
 
+        /// @brief Hi-res sprite layers (slice 0 = sprite, 1 = transparent mesh), their attributes and the hi-res
+        /// composite output. Allocated with the hi-res VDP1 buffers.
+        vkc::Resource hiSpriteTexture;
+        vkc::View hiSpriteSRV;
+        vkc::View hiSpriteUAV;
+        vkc::Resource hiSpriteAttrsTexture;
+        vkc::View hiSpriteAttrsSRV;
+        vkc::View hiSpriteAttrsUAV;
+        vkc::Resource hiCompositeTexture;
+        vkc::View hiCompositeUAV;
+        /// @brief Whether the current frame is composed at hi-res (decided at the start of the frame).
+        bool hiFrame = false;
+
         // ---------------------------------------------------------------------
 
         /// @brief Common rendering parameters, uploaded as 32-bit root constants.
@@ -685,6 +737,13 @@ struct VulkanVDPRenderer::Impl {
         /// @brief Pipeline state objects for the output merger.
         std::array<vkc::PipelineState, 2 * 3> outputMergerPSOs;
 
+        /// @brief Descriptor tables for hi-res drawing (same shaders, hi-res buffers).
+        vkc::DescriptorTable hiPolyDrawDescs;
+        vkc::DescriptorTable hiPolyDrawOITDescs;
+        vkc::DescriptorTable hiPolyDrawMSBDescs;
+        vkc::DescriptorTable hiOutputMergerDescs;
+        vkc::DescriptorTable hiOutputMergerOITDescs;
+
         // -------------------------------------------------------------------------------------------------------------
         // VDP2
 
@@ -760,6 +819,9 @@ struct VulkanVDPRenderer::Impl {
         vkc::PipelineState drawSpritePSO;
         /// @brief Descriptor range for drawing the sprite layer.
         vkc::DescriptorTable drawSpriteDescs;
+        /// @brief Descriptor tables for the hi-res sprite layer and composition.
+        vkc::DescriptorTable hiDrawSpriteDescs;
+        vkc::DescriptorTable hiComposeDescs;
 
         /// @brief Pipeline state object for drawing background layers.
         vkc::PipelineState drawBGsPSO;
@@ -1284,6 +1346,28 @@ struct VulkanVDPRenderer::Impl {
             }
         }
 
+        // Hi-res framebuffer rebuild
+        {
+            if (auto result = CreateShader(vdp1.upscaleShader, "src/vdp/cs_vdp1_upscale.spv"); !result) {
+                return util::ErrorMessage{
+                    fmt::format("Could not create VDP1 framebuffer upscale compute shader: {}", result.Error().message)};
+            }
+            const RootSignatureSpec rootSigSpec{
+                .constantsSize = sizeof(VDP1CommonRenderParams),
+                .numSRVs = 1,
+                .numUAVs = 1,
+                .name = "[Ymir-VDP1] Framebuffer upscale root signature",
+            };
+            if (auto result = CreateRootSignature(vdp1.upscaleRootSig, rootSigSpec); !result) {
+                return result;
+            }
+            if (auto result = CreatePSO(vdp1.upscalePSO, vdp1.upscaleRootSig, vdp1.upscaleShader,
+                                        "[Ymir-VDP1] Framebuffer upscale pipeline state object");
+                !result) {
+                return result;
+            }
+        }
+
         // Polygon drawing
         for (size_t shaderIndex = 0; shaderIndex < vdp1.polyDrawShaders.size(); ++shaderIndex) {
             const auto [meshMode, shadingMode] = ExpandVDP1PolyDrawShaderIndex(shaderIndex);
@@ -1739,9 +1823,11 @@ struct VulkanVDPRenderer::Impl {
                 !result) {
                 return result;
             }
+            // (t7/t8 are the hi-res sprite inputs, unused at native resolution)
             frameCtx.composeDescs.Bind(&frameCtx.composeParamsSRV, &frameCtx.layerOutSRV, &frameCtx.lnclBackSRV,
                                        &frameCtx.rbgLineColorOutSRV, &frameCtx.spriteAttrsSRV,
-                                       &frameCtx.colorCalcWindowSRV, &vdp2.compositeOutUAV);
+                                       &frameCtx.colorCalcWindowSRV, &frameCtx.layerOutSRV, &frameCtx.spriteAttrsSRV,
+                                       &vdp2.compositeOutUAV);
         }
 
         // Move all images to the GENERAL layout
@@ -1876,6 +1962,431 @@ struct VulkanVDPRenderer::Impl {
         params1.enhancements.transparentMeshes = enhancements.transparentMeshes;
 
         vdp2.cpuCommonRenderParams.enhancements = params1.enhancements;
+
+        const uint32 scale = std::clamp<uint32>(enhancements.resolutionScale, 1u, config::Enhancements::kMaxResolutionScale);
+        if (scale != vdp1.hires.scale) {
+            if (auto result = HiResAllocate(scale); !result) {
+                devlog::warn<grp::vk_vdp1>("Could not set resolution scale {}: {}", scale, result.Error().message);
+                (void)HiResAllocate(1);
+            }
+        }
+        HiResUpdateActive();
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // Hi-res VDP1 drawing
+
+    /// @brief Returns the VDP1 common parameters for drawing into the hi-res framebuffer.
+    VDP1CommonRenderParams HiResParams() const {
+        VDP1CommonRenderParams params = vdp1.cpuCommonRenderParams;
+        params.enhancements.fbScale = vdp1.hires.scale;
+        return params;
+    }
+
+    /// @brief (Re)allocates the hi-res buffers for the given scale (1 frees them).
+    util::VoidResult<> HiResAllocate(uint32 scale) {
+        auto &hires = vdp1.hires;
+
+        // The buffers may be in use by recorded or in-flight work
+        if (hires.scale > 1) {
+            SubmitCommandList();
+            frames.WaitForLatestFrame(computeFence);
+        }
+        hires.fbram.Release();
+        hires.internalOut.Release();
+        hires.oitHeads.Release();
+        vdp2.hiSpriteTexture.Release();
+        vdp2.hiSpriteAttrsTexture.Release();
+        vdp2.hiCompositeTexture.Release();
+        hires.scale = 1;
+        hires.active = false;
+        if (scale <= 1) {
+            return {};
+        }
+
+        const uint32 area = scale * scale;
+        if (auto result = CreateRawBuffer(hires.fbram, kVDP1FBRAMSize * 2 * 2 * 2 * area,
+                                          {
+                                              .srv = &hires.fbramSRV,
+                                              .uav = &hires.fbramUAV,
+                                              .name = "[Ymir-VDP1] Hi-res framebuffer",
+                                          });
+            !result) {
+            return result;
+        }
+        if (auto result = CreateStructuredBuffer<HLSLuint>(hires.internalOut, kVDP1FBRAMSize * 2 * 2 * area,
+                                                           {
+                                                               .uav = &hires.internalOutUAV,
+                                                               .name = "[Ymir-VDP1] Hi-res internal sprite output",
+                                                           });
+            !result) {
+            return result;
+        }
+        if (auto result = CreateStructuredBuffer<HLSLuint>(hires.oitHeads, kVDP1FBRAMSize * 2 * 2 * area,
+                                                           {
+                                                               .uav = &hires.oitHeadsUAV,
+                                                               .name = "[Ymir-VDP1] Hi-res OIT list heads",
+                                                           });
+            !result) {
+            return result;
+        }
+        cmdList->FillBuffer(hires.fbram.GetPointer(), 0, VK_WHOLE_SIZE, 0);
+        cmdList->FillBuffer(hires.internalOut.GetPointer(), 0, VK_WHOLE_SIZE, 0);
+        cmdList->FillBuffer(hires.oitHeads.GetPointer(), 0, VK_WHOLE_SIZE, 0xFFFFFFFF);
+
+        if (auto result = CreateTexture(vdp2.hiSpriteTexture, Fmt::R8G8B8A8_UINT, kMaxResH * scale, kMaxResV * scale,
+                                        2, true,
+                                        {
+                                            .srv = &vdp2.hiSpriteSRV,
+                                            .uav = &vdp2.hiSpriteUAV,
+                                            .name = "[Ymir-VDP2] Hi-res sprite layers",
+                                        });
+            !result) {
+            return result;
+        }
+        if (auto result = CreateTexture(vdp2.hiSpriteAttrsTexture, Fmt::R16_UINT, kMaxResH * scale, kMaxResV * scale,
+                                        2, true,
+                                        {
+                                            .srv = &vdp2.hiSpriteAttrsSRV,
+                                            .uav = &vdp2.hiSpriteAttrsUAV,
+                                            .name = "[Ymir-VDP2] Hi-res sprite attributes",
+                                        });
+            !result) {
+            return result;
+        }
+        if (auto result = CreateTexture(vdp2.hiCompositeTexture, Fmt::R8G8B8A8_UNORM, kMaxResH * scale,
+                                        kMaxResV * scale, 1, false,
+                                        {
+                                            .uav = &vdp2.hiCompositeUAV,
+                                            .name = "[Ymir-VDP2] Hi-res composite output",
+                                        });
+            !result) {
+            return result;
+        }
+        for (vkc::Resource *image : pendingImageInits) {
+            cmdList.InitImage(*image);
+        }
+        pendingImageInits.clear();
+
+        hires.eraseDescs.Bind(&hires.fbramUAV);
+        hires.fbramWriteDescs.Bind(&vdp1.fbramWritesSRV, &hires.fbramUAV);
+        hires.upscaleDescs.Bind(&vdp1.fbramSRV, &hires.fbramUAV);
+        for (int i = 0; i < frames.Count(); ++i) {
+            FrameContext &frameCtx = frames[i];
+            frameCtx.hiPolyDrawDescs.Bind(&frameCtx.spanParamsSRV, &frameCtx.spanPrefixSumsSRV,
+                                          &frameCtx.cmdParamsSRV, &vdp1.vramSRV, &hires.internalOutUAV);
+            frameCtx.hiPolyDrawOITDescs.Bind(&frameCtx.spanParamsSRV, &frameCtx.spanPrefixSumsSRV,
+                                             &frameCtx.cmdParamsSRV, &vdp1.vramSRV, &hires.oitHeadsUAV,
+                                             &frameCtx.oitFragmentsUAV, &frameCtx.oitCounterUAV);
+            frameCtx.hiPolyDrawMSBDescs.Bind(&frameCtx.spanParamsSRV, &frameCtx.spanPrefixSumsSRV,
+                                             &frameCtx.cmdParamsSRV, &vdp1.vramSRV, &hires.fbramUAV);
+            frameCtx.hiOutputMergerDescs.Bind(&hires.fbramUAV, &hires.internalOutUAV);
+            frameCtx.hiOutputMergerOITDescs.Bind(&frameCtx.oitFragmentsSRV, &hires.fbramUAV, &hires.oitHeadsUAV);
+            frameCtx.hiDrawSpriteDescs.Bind(&frameCtx.layerRenderParamsSRV, &vdp2.vramSRV, &frameCtx.cramColorSRV,
+                                            &frameCtx.rotParamBasesSRV, &hires.fbramSRV, &vdp2.hiSpriteUAV,
+                                            &vdp2.hiSpriteAttrsUAV);
+            frameCtx.hiComposeDescs.Bind(&frameCtx.composeParamsSRV, &frameCtx.layerOutSRV, &frameCtx.lnclBackSRV,
+                                         &frameCtx.rbgLineColorOutSRV, &frameCtx.spriteAttrsSRV,
+                                         &frameCtx.colorCalcWindowSRV, &vdp2.hiSpriteSRV, &vdp2.hiSpriteAttrsSRV,
+                                         &vdp2.hiCompositeUAV);
+        }
+
+        hires.scale = scale;
+        return {};
+    }
+
+    /// @brief Updates whether hi-res drawing is in effect; rebuilds the hi-res framebuffer when it starts.
+    void HiResUpdateActive() {
+        auto &hires = vdp1.hires;
+        const auto &display = vdp1.cpuCommonRenderParams.displayParams;
+        const bool active = hires.scale > 1 && !display.pixel8Bits && !display.doubleDensity;
+        if (active && !hires.active) {
+            hires.active = true;
+            HiResRebuild();
+        }
+        hires.active = active;
+    }
+
+    /// @brief Rebuilds the hi-res framebuffer from native FBRAM.
+    void HiResRebuild() {
+        auto &hires = vdp1.hires;
+        if (!hires.active) {
+            return;
+        }
+        const VDP1CommonRenderParams params = HiResParams();
+        const uint32 hiW = 512 * hires.scale;
+        const uint32 hiH = 256 * hires.scale;
+        cmdList->SetPipelineState(vdp1.upscalePSO.GetPointer());
+        cmdList->SetComputeRootSignature(vdp1.upscaleRootSig.GetPointer());
+        cmdList->SetComputeRoot32BitConstants(0, sizeof(params) / sizeof(uint32), &params, 0);
+        cmdList->SetComputeRootDescriptorTable(1, hires.upscaleDescs.GetGPUHandle());
+        cmdList->Dispatch((hiW / 2 + 31) / 32, (hiH + 7) / 8, enhancements.transparentMeshes ? 4 : 2);
+    }
+
+    /// @brief Erases the hi-res framebuffer with the current erase parameters.
+    void HiResErase() {
+        auto &hires = vdp1.hires;
+        if (!hires.active) {
+            return;
+        }
+        const VDP1CommonRenderParams params = HiResParams();
+        const auto &erase = vdp1.cpuEraseParams;
+        const uint32 width = ((erase.coords.x3 << 3) - (erase.coords.x1 << 3) + 1) * hires.scale;
+        const uint32 height = (erase.coords.y3 - erase.coords.y1 + 2) * hires.scale;
+
+        FrameContext &frameCtx = frames.GetCurrentFrame();
+        cmdList->SetPipelineState(frameCtx.erasePSO.GetPointer());
+        cmdList->SetComputeRootSignature(vdp1.eraseRootSig.GetPointer());
+        cmdList->SetComputeRoot32BitConstants(0, sizeof(params) / sizeof(uint32), &params, 0);
+        cmdList->SetComputeRoot32BitConstants(0, sizeof(vdp1.cpuEraseParams) / sizeof(uint32), &vdp1.cpuEraseParams,
+                                              sizeof(params) / sizeof(uint32));
+        cmdList->SetComputeRootDescriptorTable(1, hires.eraseDescs.GetGPUHandle());
+        cmdList->Dispatch((width + 63) / 64, (height + 31) / 32, 1);
+    }
+
+    /// @brief Applies the uploaded FBRAM writes list to the hi-res framebuffer.
+    void HiResFlushFBRAM(uint32 writeCount) {
+        auto &hires = vdp1.hires;
+        if (!hires.active) {
+            return;
+        }
+        const VDP1CommonRenderParams params = HiResParams();
+        cmdList->SetPipelineState(vdp1.fbramWritePSO.GetPointer());
+        cmdList->SetComputeRootSignature(vdp1.fbramWriteRootSig.GetPointer());
+        cmdList->SetComputeRoot32BitConstants(0, sizeof(params) / sizeof(uint32), &params, 0);
+        cmdList->SetComputeRoot32BitConstants(0, 1, &writeCount, sizeof(params) / sizeof(uint32));
+        cmdList->SetComputeRootDescriptorTable(1, hires.fbramWriteDescs.GetGPUHandle());
+        cmdList->Dispatch((writeCount + 63) / 64, 1, 1);
+    }
+
+    /// @brief Expands one native span into hi-res spans.
+    /// @param[in] spans the native span list
+    /// @param[in] count the number of native spans
+    /// @param[in] index the span to expand
+    /// @param[in] emit function called with each hi-res span (coordinates in hi-res pixels; skip not yet computed)
+    template <typename TEmit>
+    void HiResExpandSpan(const std::array<VDP1SpanParams, kMaxVDP1Spans> &spans, size_t count, size_t index,
+                         const std::array<VDP1CommandParams, kMaxVDP1Commands> &cmds, TEmit &&emit) {
+        const sint32 S = vdp1.hires.scale;
+        const VDP1SpanParams &span = spans[index];
+        const sint32 c0x = span.coord0.x, c0y = span.coord0.y;
+        const sint32 c1x = span.coord1.x, c1y = span.coord1.y;
+
+        // Extends the endpoint further along the span's major axis to the far side of its pixel block
+        auto extend = [&](sint32 &ax, sint32 &ay, sint32 &bx, sint32 &by) {
+            const sint32 dx = c1x - c0x;
+            const sint32 dy = c1y - c0y;
+            if (std::abs(dx) >= std::abs(dy)) {
+                (dx >= 0 ? bx : ax) += S - 1;
+            } else {
+                (dy >= 0 ? by : ay) += S - 1;
+            }
+        };
+
+        if (!span.attrs.antialias) {
+            // Line or polyline edge: the scaled line, thickened along the minor axis
+            const bool xMajor = std::abs(c1x - c0x) >= std::abs(c1y - c0y);
+            for (sint32 k = 0; k < S; ++k) {
+                VDP1SpanParams out = span;
+                sint32 ax = c0x * S + (xMajor ? 0 : k);
+                sint32 ay = c0y * S + (xMajor ? k : 0);
+                sint32 bx = c1x * S + (xMajor ? 0 : k);
+                sint32 by = c1y * S + (xMajor ? k : 0);
+                extend(ax, ay, bx, by);
+                out.coord0 = {ax, ay};
+                out.coord1 = {bx, by};
+                emit(out);
+            }
+            return;
+        }
+
+        // Filled shape: interpolate towards the next line of the same command
+        auto sameShape = [&](size_t other) {
+            return spans[other].cmdIndex == span.cmdIndex && spans[other].attrs.antialias &&
+                   spans[other].attrs.textured == span.attrs.textured;
+        };
+        sint32 n0x, n0y, n1x, n1y;
+        const VDP1SpanParams *next = nullptr;
+        if (index + 1 < count && sameShape(index + 1)) {
+            next = &spans[index + 1];
+            n0x = next->coord0.x;
+            n0y = next->coord0.y;
+            n1x = next->coord1.x;
+            n1y = next->coord1.y;
+        } else if (index > 0 && sameShape(index - 1)) {
+            const VDP1SpanParams &prev = spans[index - 1];
+            n0x = 2 * c0x - prev.coord0.x;
+            n0y = 2 * c0y - prev.coord0.y;
+            n1x = 2 * c1x - prev.coord1.x;
+            n1y = 2 * c1y - prev.coord1.y;
+        } else {
+            n0x = c0x;
+            n0y = c0y + 1;
+            n1x = c1x;
+            n1y = c1y + 1;
+        }
+
+        const VDP1CommandParams &cmd = cmds[span.cmdIndex];
+        const bool endCodesEnabled = !bit::test<7>(cmd.cmdpmod);
+        const bool gouraud = bit::test<2>(cmd.cmdpmod);
+
+        for (sint32 k = 0; k < S; ++k) {
+            VDP1SpanParams out = span;
+            sint32 ax = c0x * S + (n0x - c0x) * k;
+            sint32 ay = c0y * S + (n0y - c0y) * k;
+            sint32 bx = c1x * S + (n1x - c1x) * k;
+            sint32 by = c1y * S + (n1y - c1y) * k;
+            extend(ax, ay, bx, by);
+            out.coord0 = {ax, ay};
+            out.coord1 = {bx, by};
+            if (next != nullptr) {
+                if (span.attrs.textured && !endCodesEnabled) {
+                    const sint32 v0 = span.attrs.texV;
+                    const sint32 v1 = next->attrs.texV;
+                    out.attrs.texV = static_cast<uint32>(v0 + (v1 - v0) * k / S);
+                }
+                if (gouraud) {
+                    auto lerp = [&](HLSLuint a, HLSLuint b) {
+                        return static_cast<HLSLuint>(static_cast<sint32>(a) +
+                                                     (static_cast<sint32>(b) - static_cast<sint32>(a)) * k / S);
+                    };
+                    out.gouraud0 = {lerp(span.gouraud0.x, next->gouraud0.x), lerp(span.gouraud0.y, next->gouraud0.y),
+                                    lerp(span.gouraud0.z, next->gouraud0.z)};
+                    out.gouraud1 = {lerp(span.gouraud1.x, next->gouraud1.x), lerp(span.gouraud1.y, next->gouraud1.y),
+                                    lerp(span.gouraud1.z, next->gouraud1.z)};
+                }
+            }
+            emit(out);
+        }
+    }
+
+    /// @brief Draws the current native span list into the hi-res framebuffer.
+    util::VoidResult<> HiResSubmitSpans(bool isOIT, bool isMSB) {
+        auto &hires = vdp1.hires;
+        if (!hires.active) {
+            return {};
+        }
+        FrameContext &frameCtx = frames.GetCurrentFrame();
+        const sint32 S = hires.scale;
+        const VDP1CommonRenderParams params = HiResParams();
+
+        // Commands with scaled clipping rectangles
+        hires.cmds.assign(frameCtx.cpuCmdParams.begin(), frameCtx.cpuCmdParams.begin() + frameCtx.cpuCmdCount);
+        for (VDP1CommandParams &cmd : hires.cmds) {
+            cmd.sysClip.h = (cmd.sysClip.h + 1) * S - 1;
+            cmd.sysClip.v = (cmd.sysClip.v + 1) * S - 1;
+            cmd.userClip0.x = cmd.userClip0.x * S;
+            cmd.userClip0.y = cmd.userClip0.y * S;
+            cmd.userClip1.x = (cmd.userClip1.x + 1) * S - 1;
+            cmd.userClip1.y = (cmd.userClip1.y + 1) * S - 1;
+        }
+        const uint32 fragLimit = isOIT ? kMaxVDP1OITFragmentsPerDispatch : kMaxVDP1FragmentsPerDispatch;
+
+        hires.spans.clear();
+        hires.prefixSums.assign(1, 0);
+
+        auto dispatch = [&]() -> util::VoidResult<> {
+            if (hires.spans.empty()) {
+                return {};
+            }
+            util::ScopeGuard sgClear{[&] {
+                hires.spans.clear();
+                hires.prefixSums.assign(1, 0);
+            }};
+            vkc::Resource *uploadBufferPtr = uploadBuffer.GetBufferResource().GetPointer();
+            VkUploadAllocation alloc{};
+            auto upload = [&](vkc::Resource &dst, const void *data, size_t size) -> util::VoidResult<> {
+                if (auto result = AllocateUploadBuffer(uploadBuffer, size, 4, alloc); !result) {
+                    return result;
+                }
+                memcpy(alloc.data, data, size);
+                cmdList->CopyBufferRegion(dst.GetPointer(), 0, uploadBufferPtr, alloc.offset, size);
+                return {};
+            };
+            if (auto r = upload(frameCtx.spanParamsBuffer, hires.spans.data(),
+                                hires.spans.size() * sizeof(VDP1SpanParams));
+                !r) {
+                return r;
+            }
+            if (auto r = upload(frameCtx.spanPrefixSumsBuffer, hires.prefixSums.data(),
+                                hires.prefixSums.size() * sizeof(HLSLuint));
+                !r) {
+                return r;
+            }
+            if (auto r = upload(frameCtx.cmdParamsBuffer, hires.cmds.data(),
+                                hires.cmds.size() * sizeof(VDP1CommandParams));
+                !r) {
+                return r;
+            }
+
+            if (isOIT) {
+                cmdList->FillBuffer(frameCtx.oitCounterBuffer.GetPointer(), 0, VK_WHOLE_SIZE, 0);
+            }
+
+            VDP1PolyDrawParams polyParams = vdp1.cpuPolyDrawParams;
+            polyParams.numSpans = hires.spans.size();
+            const vkc::RootSignature &rootSig = isOIT ? vdp1.polyDrawOITRootSig : vdp1.polyDrawRootSig;
+            const vkc::DescriptorTable &descs = isOIT   ? frameCtx.hiPolyDrawOITDescs
+                                                : isMSB ? frameCtx.hiPolyDrawMSBDescs
+                                                        : frameCtx.hiPolyDrawDescs;
+            cmdList->SetPipelineState(frameCtx.polyDrawPSOs[vdp1.currPolyDrawShaderIndex].GetPointer());
+            cmdList->SetComputeRootSignature(rootSig.GetPointer());
+            cmdList->SetComputeRoot32BitConstants(0, sizeof(params) / sizeof(uint32), &params, 0);
+            cmdList->SetComputeRoot32BitConstants(0, sizeof(polyParams) / sizeof(uint32), &polyParams,
+                                                  sizeof(params) / sizeof(uint32));
+            cmdList->SetComputeRootDescriptorTable(1, descs.GetGPUHandle());
+            cmdList->Dispatch((hires.prefixSums.back() + 63) / 64, 1, 1);
+
+            if (!isMSB) {
+                const bool isMergerOIT = IsVDP1OutputMergerShaderOIT(vdp1.currOutputMergerShaderIndex);
+                const vkc::RootSignature &mergeRootSig =
+                    isMergerOIT ? vdp1.outputMergerOITRootSig : vdp1.outputMergerRootSig;
+                const vkc::DescriptorTable &tbl =
+                    isMergerOIT ? frameCtx.hiOutputMergerOITDescs : frameCtx.hiOutputMergerDescs;
+                const VDP1Regs &regs1 = vdpState.regs1;
+                const uint32 mergeW = regs1.tvmr.fbSizeH * S / 2u; // 16-bit pixels, two per entry
+                const uint32 mergeH = regs1.tvmr.fbSizeV * S;
+                cmdList->SetPipelineState(frameCtx.outputMergerPSOs[vdp1.currOutputMergerShaderIndex].GetPointer());
+                cmdList->SetComputeRootSignature(mergeRootSig.GetPointer());
+                cmdList->SetComputeRoot32BitConstants(0, sizeof(params) / sizeof(uint32), &params, 0);
+                cmdList->SetComputeRootDescriptorTable(1, tbl.GetGPUHandle());
+                cmdList->Dispatch((mergeW + 7) / 8, (mergeH + 7) / 8, 1);
+            }
+            return {};
+        };
+
+        const sint32 clipH = vdpState.state1.sysClipH;
+        const sint32 clipV = vdpState.state1.sysClipV;
+        const sint32 hiClipH = (clipH + 1) * S - 1;
+        const sint32 hiClipV = (clipV + 1) * S - 1;
+        util::VoidResult<> status{};
+
+        for (size_t i = 0; i < frameCtx.cpuSpanCount; ++i) {
+            HiResExpandSpan(frameCtx.cpuSpanParams, frameCtx.cpuSpanCount, i, frameCtx.cpuCmdParams,
+                            [&](VDP1SpanParams &out) {
+                                if (!status) {
+                                    return;
+                                }
+                                LineStepper line{CoordS32{out.coord0.x, out.coord0.y},
+                                                 CoordS32{out.coord1.x, out.coord1.y}};
+                                const uint32 skip = line.SystemClip(hiClipH, hiClipV);
+                                const uint32 length = line.Length();
+                                if (length == 0 || skip > 0xFFFF) {
+                                    return;
+                                }
+                                if (hires.spans.size() + 1 >= kMaxVDP1Spans ||
+                                    hires.prefixSums.back() + length >= fragLimit) {
+                                    status = dispatch();
+                                }
+                                out.skip = skip;
+                                hires.spans.push_back(out);
+                                hires.prefixSums.push_back(hires.prefixSums.back() + length);
+                            });
+        }
+        if (!status) {
+            return status;
+        }
+        return dispatch();
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -2124,6 +2635,9 @@ struct VulkanVDPRenderer::Impl {
         // Mark GPU-side FBRAM as dirty
         vdp1.fbramReadbackDirty = true;
 
+        // Hi-res framebuffer follows the uploaded contents
+        HiResRebuild();
+
         return {};
     }
 
@@ -2191,6 +2705,8 @@ struct VulkanVDPRenderer::Impl {
         cmdList->SetComputeRoot32BitConstants(0, 1, &writeCount, sizeof(vdp1.cpuCommonRenderParams) / sizeof(uint32));
         cmdList->SetComputeRootDescriptorTable(1, vdp1.fbramWriteDescs.GetGPUHandle());
         cmdList->Dispatch((writeCount + 63) / 64, 1, 1);
+
+        HiResFlushFBRAM(writeCount);
 
         // Insert UAV barrier to ensure the following shaders see these changes
 
@@ -2263,6 +2779,8 @@ struct VulkanVDPRenderer::Impl {
         cmdList->SetComputeRootDescriptorTable(1, frameCtx.eraseDescs.GetGPUHandle());
         cmdList->Dispatch((width + 63) / 64, (height + 31) / 32, 1);
         // NOTE: works on 32-bit units, so two writes per thread, hence why (width+63)/64 instead of +31/32
+
+        HiResErase();
 
         // Insert UAV barrier to ensure the following shaders see these changes
 
@@ -2472,6 +2990,10 @@ struct VulkanVDPRenderer::Impl {
             cmdList->Dispatch((mergeW + 7) / 8, (mergeH + 7) / 8, mergeZ);
         }
 
+        if (auto result = HiResSubmitSpans(isOIT, isMSB); !result) {
+            devlog::warn<grp::vk_vdp1>("Hi-res VDP1 drawing failed: {}", result.Error().message);
+        }
+
         vdp1.fbramReadbackDirty = true;
 
         return {};
@@ -2491,6 +3013,8 @@ struct VulkanVDPRenderer::Impl {
         displayParams.dblInterlaceEnable = regs1.dblInterlaceEnable;
         displayParams.dblInterlaceDrawLine = regs1.dblInterlaceDrawLine;
         displayParams.evenOddCoordSelect = regs1.evenOddCoordSelect;
+
+        HiResUpdateActive();
     }
 
     void VDP1SelectPolyDrawShader(VDP1Command::DrawMode mode) {
@@ -4119,6 +4643,10 @@ struct VulkanVDPRenderer::Impl {
         vdp2.nextLayerRenderLine = 0;
         vdp2.nextComposeLine = 0;
 
+        // Hi-res composition needs hi-res VDP1 drawing, a progressive display and an unrotated sprite layer
+        vdp2.hiFrame = vdp1.hires.active && !vdpState.regs2.TVMD.IsInterlaced() &&
+                       !vdp2.cpuCommonRenderParams.spriteParams.rotate;
+
         VDP2CalcAccessPatterns();
         VDP2InitNBGs();
 
@@ -4189,6 +4717,16 @@ struct VulkanVDPRenderer::Impl {
         cmdList->SetComputeRootDescriptorTable(1, frameCtx.drawSpriteDescs.GetGPUHandle());
         cmdList->Dispatch((HRes + 31) / 32, numLines, enhancements.transparentMeshes ? 2 : 1);
 
+        if (vdp2.hiFrame) {
+            // Hi-res sprite layer from the hi-res VDP1 framebuffer
+            const uint32 S = vdp1.hires.scale;
+            VDP2CommonRenderParams params = vdp2.cpuCommonRenderParams;
+            params.enhancements.fbScale = S;
+            cmdList->SetComputeRoot32BitConstants(0, sizeof(params) / sizeof(uint32), &params, 0);
+            cmdList->SetComputeRootDescriptorTable(1, frameCtx.hiDrawSpriteDescs.GetGPUHandle());
+            cmdList->Dispatch((HRes * S + 31) / 32, numLines * S, enhancements.transparentMeshes ? 2 : 1);
+        }
+
         // ---------------------------------------------------------------------
 
         // Transition resources for drawing background layers
@@ -4228,6 +4766,15 @@ struct VulkanVDPRenderer::Impl {
         cmdList->SetComputeRootSignature(vdp2.composeRootSig.GetPointer());
         cmdList->SetComputeRoot32BitConstants(0, sizeof(vdp2.cpuCommonRenderParams) / sizeof(uint32),
                                               &vdp2.cpuCommonRenderParams, 0);
+        if (vdp2.hiFrame) {
+            const uint32 S = vdp1.hires.scale;
+            VDP2CommonRenderParams params = vdp2.cpuCommonRenderParams;
+            params.enhancements.fbScale = S;
+            cmdList->SetComputeRoot32BitConstants(0, sizeof(params) / sizeof(uint32), &params, 0);
+            cmdList->SetComputeRootDescriptorTable(1, frameCtx.hiComposeDescs.GetGPUHandle());
+            cmdList->Dispatch((HRes * S + 31) / 32, numLines * S, 1);
+            return;
+        }
         cmdList->SetComputeRootDescriptorTable(1, frameCtx.composeDescs.GetGPUHandle());
         cmdList->Dispatch((HRes + 31) / 32, numLines, 1);
     }
@@ -4270,8 +4817,17 @@ struct VulkanVDPRenderer::Impl {
         VDP2ComposeLines(VRes - 1);
 
         // Request a frame from the frontend
+        if (vdp2.hiFrame) {
+            const uint32 S = vdp1.hires.scale;
+            vk::Image hiTarget =
+                hwCallbacks.FrameCopyRequest(computeFence.semaphore, frames.GetNextFenceValue(), HRes * S, VRes * S);
+            if (hiTarget) {
+                cmdList->CopyToExternalImage(hiTarget, vdp2.hiCompositeTexture.GetPointer(), HRes * S, VRes * S);
+            }
+        }
         vk::Image copyTarget =
-            hwCallbacks.FrameCopyRequest(computeFence.semaphore, frames.GetNextFenceValue(), HRes, VRes);
+            vdp2.hiFrame ? vk::Image{}
+                         : hwCallbacks.FrameCopyRequest(computeFence.semaphore, frames.GetNextFenceValue(), HRes, VRes);
         if (copyTarget) {
             // Copy composited output texture to provided image
             if constexpr (static_config::copyFullCompositeResource) {

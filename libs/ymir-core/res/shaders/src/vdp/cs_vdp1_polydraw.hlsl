@@ -59,6 +59,9 @@ cbuffer RenderParamsBuffer : register(b0) {
     PolyDrawParams g_polyDrawParams;
 }
 
+// Internal resolution scale of the framebuffer being drawn (1 = native)
+static const uint kFBScale = max(BitExtract(g_commonParams.enhancements, 4, 4), 1u);
+
 StructuredBuffer<PolySpan> g_spanParams : register(t1);
 StructuredBuffer<uint> g_spanPrefixSums : register(t2);
 StructuredBuffer<CommandParams> g_commandParams : register(t3);
@@ -89,7 +92,7 @@ RWStructuredBuffer<uint> g_internalSpriteOut : register(u1);
 static const uint2 fbSize = uint2(
     512u << BitExtract(g_commonParams.displayParams, 0, 1),
     256u << BitExtract(g_commonParams.displayParams, 1, 1)
-);
+) * kFBScale;
 static const bool pixel8Bits = BitTest(g_commonParams.displayParams, 2);
 static const bool doubleDensity = BitTest(g_commonParams.displayParams, 3);
 static const bool dblInterlaceEnable = BitTest(g_commonParams.displayParams, 4);
@@ -550,7 +553,8 @@ void WriteOutput(int2 coord, OutData data) {
 
     // Mesh checkerboard test
     const bool meshEnable = BitTest(cmdParams.cmdpmodcolr, 8);
-    if (!POLYSPEC_TRANSPARENT_MESH && meshEnable && BitTest(coord.x ^ coord.y, 0)) {
+    const int2 meshCoord = coord / int(kFBScale);
+    if (!POLYSPEC_TRANSPARENT_MESH && meshEnable && BitTest(meshCoord.x ^ meshCoord.y, 0)) {
         return;
     }
 
