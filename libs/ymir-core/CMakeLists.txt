@@ -578,8 +578,11 @@ endif ()
 
 if (Vulkan_FOUND)
     message(STATUS "Adding Vulkan to ymir-core")
-    target_link_libraries(ymir-core PRIVATE
+    # Public: the VDP headers expose the Vulkan renderer's types
+    target_link_libraries(ymir-core PUBLIC
         Vulkan::Vulkan
+    )
+    target_link_libraries(ymir-core PRIVATE
         Vulkan::SPIRV-Tools
     )
 endif ()
