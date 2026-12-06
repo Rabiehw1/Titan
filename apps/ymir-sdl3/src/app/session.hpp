@@ -28,8 +28,9 @@ void SetGame(const std::filesystem::path &path);
 
 // Called after every emulated frame. Copies Titan's firmware boot log (in
 // low work RAM, firmware/src/debug.h) to titan.log as it grows, and for the
-// first two minutes logs where the master CPU is once a second and any CPU
-// fault the firmware recorded. Only firmware state and CPU addresses are
+// first two minutes logs where the master CPU is once a second, any CPU
+// fault the firmware recorded and the ROM entry points the program called
+// through the firmware's traps. Only firmware state and CPU addresses are
 // logged, never a game's code. Does nothing without a session.
 void Watch(ymir::Saturn &saturn);
 

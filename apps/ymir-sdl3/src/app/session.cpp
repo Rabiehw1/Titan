@@ -274,6 +274,20 @@ void Watch(ymir::Saturn &saturn) {
         }
     }
 
+    // ROM entry points the program called through the firmware's traps:
+    // a count at 0x06000D00, then (ROM address, caller) pairs.
+    {
+        static uint32_t trapsPrinted = 0;
+        const uint32_t count = bus.Peek<uint32_t>(0x06000D00);
+        if (count <= 16) {
+            for (; trapsPrinted < count; trapsPrinted++) {
+                std::printf("[firmware] ROM entry %08X called from %08X\n",
+                            bus.Peek<uint32_t>(0x06000D04 + trapsPrinted * 8),
+                            bus.Peek<uint32_t>(0x06000D08 + trapsPrinted * 8));
+            }
+        }
+    }
+
     // Where the master CPU is, once a second for two minutes.
     if (frame % 60 == 0 && frame <= 60 * 120) {
         auto &probe = saturn.masterSH2.GetProbe();

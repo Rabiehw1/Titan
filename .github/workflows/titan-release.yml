@@ -150,6 +150,11 @@ jobs:
       shell: pwsh
       run: ${{ github.workspace }}/vcpkg/bootstrap-vcpkg.bat
 
+    - name: vcpkg version
+      id: vcpkg-commit
+      shell: bash
+      run: echo "sha=$(git -C vcpkg rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
     # Restored here and saved right after configuring, so the dependencies
     # (built during configure) are kept even when the Titan build fails.
     - name: Restore vcpkg cache
@@ -166,6 +171,15 @@ jobs:
     # are off: Arcadia installs Titan's updates.
     # Values with dots are quoted: PowerShell splits an unquoted -Dname=0.1.6 at
     # the first dot.
+    # The installed dependency tree too, so configuring skips unpacking every
+    # port again (the binary cache above still covers a miss).
+    - name: Restore installed dependencies
+      id: vcpkg-installed
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ github.workspace }}/build/vcpkg_installed
+        key: titan-${{ matrix.variant.asset }}-installed-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-triplets/**', '.gitmodules') }}-${{ steps.vcpkg-commit.outputs.sha }}
+
     - name: Configure CMake
       env:
         VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/vcpkg_cache,readwrite'
@@ -201,6 +215,13 @@ jobs:
       with:
         path: ${{ github.workspace }}/vcpkg_cache
         key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+
+    - name: Save installed dependencies
+      if: steps.vcpkg-installed.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ github.workspace }}/build/vcpkg_installed
+        key: ${{ steps.vcpkg-installed.outputs.cache-primary-key }}
 
     - name: Build
       env:
