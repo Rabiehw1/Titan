@@ -161,28 +161,65 @@ namespace settings::video {
         }
     }
 
+    // Graphics backends that have a GPU (compute shader) VDP renderer
+    static const std::vector<gfx::Backend> kGPURendererBackends = {
+#if YMIR_PLATFORM_HAS_DIRECT3D
+        gfx::Backend::Direct3D12,
+#endif
+#if YMIR_PLATFORM_HAS_VULKAN
+        gfx::Backend::Vulkan,
+#endif
+    };
+
     void UseHardwareAcceleration(SharedContext &ctx) {
         auto &settings = ctx.serviceLocator.GetRequired<Settings>();
         auto &videoSettings = settings.video;
-        bool isSoftwareRendered = false;
-        // SDL uses the software VDP renderer backend
-        isSoftwareRendered |= videoSettings.graphicsBackend == gfx::Backend::SDLRenderer;
-        bool hwAccel = videoSettings.useHardwareAcceleration;
-        if (isSoftwareRendered) {
-            ImGui::BeginDisabled();
-        }
-        if (settings.MakeDirty(ImGui::Checkbox("Use hardware-accelerated VDP1/VDP2 rendering", &hwAccel))) {
-            videoSettings.useHardwareAcceleration = hwAccel;
-            ctx.EnqueueEvent(events::emu::SwitchVDPRenderer());
-        }
-        widgets::ExplanationTooltip("Enables use of GPU compute shaders to accelerate VDP1 and VDP2 rendering.\n"
-                                    "Greatly improves performance and enables additional enhancements.\n"
-                                    "\n"
-                                    "NOTE: Support for hardware acceleration is currently EXPERIMENTAL. You may "
-                                    "encounter bugs, stability and performance issues.");
-        if (isSoftwareRendered) {
-            widgets::ExplanationTooltip("Not supported with current graphics backend");
-            ImGui::EndDisabled();
+
+        auto hasGPURenderer = [](gfx::Backend backend) {
+            for (gfx::Backend b : kGPURendererBackends) {
+                if (b == backend) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const bool usingGPU =
+            videoSettings.useHardwareAcceleration && hasGPURenderer(videoSettings.graphicsBackend);
+        const std::string current =
+            usingGPU ? fmt::format("GPU ({})", gfx::GraphicsBackendName(videoSettings.graphicsBackend))
+                     : std::string{"Software (CPU)"};
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("VDP renderer:");
+        widgets::ExplanationTooltip(
+            "Selects what draws the Saturn's graphics.\n"
+            "\n"
+            "Software (CPU): the reference renderer; works with every graphics backend.\n"
+            "GPU: draws VDP1 and VDP2 with compute shaders, which is much faster and enables additional "
+            "enhancements. Picking a GPU renderer also switches the graphics backend to match.\n"
+            "\n"
+            "If the GPU fails, Titan switches back to the software renderer.");
+        ImGui::SameLine();
+        if (ImGui::BeginCombo("##vdp_renderer", current.c_str(),
+                              ImGuiComboFlags_HeightLarge | ImGuiComboFlags_WidthFitPreview)) {
+            if (settings.MakeDirty(ImGui::Selectable("Software (CPU)", !usingGPU)) && usingGPU) {
+                videoSettings.useHardwareAcceleration = false;
+                ctx.EnqueueEvent(events::emu::SwitchVDPRenderer());
+            }
+            for (gfx::Backend backend : kGPURendererBackends) {
+                const bool selected = usingGPU && videoSettings.graphicsBackend == backend;
+                const std::string label = fmt::format("GPU ({})", gfx::GraphicsBackendName(backend));
+                if (settings.MakeDirty(ImGui::Selectable(label.c_str(), selected)) && !selected) {
+                    videoSettings.useHardwareAcceleration = true;
+                    if (videoSettings.graphicsBackend != backend) {
+                        // The backend switch recreates the VDP renderer afterwards
+                        ctx.EnqueueEvent(events::gui::SwitchGraphicsBackend(backend, std::nullopt));
+                    } else {
+                        ctx.EnqueueEvent(events::emu::SwitchVDPRenderer());
+                    }
+                }
+            }
+            ImGui::EndCombo();
         }
     }
 

@@ -33,10 +33,6 @@ void VideoSettingsView::Display() {
     widgets::settings::video::GraphicsBackendCombo(m_context);
     widgets::settings::video::GraphicsAdapterCombo(m_context);
     widgets::settings::video::UseHardwareAcceleration(m_context);
-    ImGui::TextColored(
-        imguiData->colors.notice,
-        "Hardware acceleration is currently in development. You may encounter bugs, glitches and performance issues.\n"
-        "Supported with the Direct3D12 and Vulkan backends (Vulkan is a test build).");
 
     // -----------------------------------------------------------------------------------------------------------------
 
