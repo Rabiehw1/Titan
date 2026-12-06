@@ -20,6 +20,12 @@ public:
         return true;
     }
 
+    /// @brief Whether the renderer hit an error it cannot recover from (lost device, failed submission or upload).
+    /// The frontend should switch to the software renderer. Thread-safe.
+    virtual bool HasFailed() const {
+        return false;
+    }
+
     // -------------------------------------------------------------------------
     // Type casting and information
 

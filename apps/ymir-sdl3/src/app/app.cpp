@@ -88,6 +88,7 @@
 
 #include <ymir/util/lsn_denormals.hpp>
 #include <ymir/util/process.hpp>
+#include <ymir/hw/vdp/renderer/vdp_renderer_hw_base.hpp>
 #include <ymir/util/scope_guard.hpp>
 #include <ymir/util/string.hpp>
 #include <ymir/util/thread_name.hpp>
@@ -3460,6 +3461,7 @@ void App::EmulatorThread() {
     lsn::CScopedNoSubnormals snsNoSubnormals{};
 
     enum class StepAction { Noop, RunFrame, FrameStep, StepMSH2, StepSSH2 };
+    bool hwRendererFallbackPending = false;
 
     std::array<EmuEvent, 64> evts{};
 
@@ -3648,6 +3650,21 @@ void App::EmulatorThread() {
             if (doRunFrame) [[likely]] {
                 m_context.saturn.instance->RunFrame();
                 session::Watch(*m_context.saturn.instance);
+
+                // A GPU renderer that hit an unrecoverable error (lost device, failed submission) hands over to the
+                // software renderer; the emulated machine keeps running.
+                if (auto *hwRenderer = m_context.saturn.instance->VDP.GetRenderer().AsHardwareRenderer();
+                    hwRenderer != nullptr && hwRenderer->HasFailed() && !hwRendererFallbackPending) {
+                    hwRendererFallbackPending = true;
+                    m_settings.video.useHardwareAcceleration = false;
+                    m_settings.MakeDirty();
+                    devlog::warn<grp::base>("GPU renderer failed; switching to the software renderer");
+                    m_context.DisplayMessage("GPU rendering failed; switched to software rendering");
+                    m_context.EnqueueEvent(events::emu::SwitchVDPRenderer(false));
+                } else if (hwRendererFallbackPending &&
+                           m_context.saturn.instance->VDP.GetRenderer().AsHardwareRenderer() == nullptr) {
+                    hwRendererFallbackPending = false;
+                }
             }
 
             if (rewindEnabled && !m_context.rewinding) {

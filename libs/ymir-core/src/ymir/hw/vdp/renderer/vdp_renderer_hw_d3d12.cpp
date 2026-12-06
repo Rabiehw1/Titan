@@ -33,6 +33,7 @@
 #include <fmt/format.h>
 
 #include <array>
+#include <ostream>
 #include <cassert>
 #include <concepts>
 #include <vector>
@@ -171,6 +172,15 @@ struct Direct3D12VDPRenderer::Impl {
         , vdp2(vdp2AccessPatternsConfig, vdp2DebugRenderOptions) {}
 
     VDPState &vdpState;
+
+    /// @brief Set when an unrecoverable error happens; see `HardwareVDPRendererBase::HasFailed`.
+    std::atomic_bool failed{false};
+
+    void Fail(std::string_view reason) {
+        if (!failed.exchange(true, std::memory_order_acq_rel)) {
+            devlog::error<grp::dx12_base>("Direct3D 12 renderer failed: {}", reason);
+        }
+    }
     const config::Enhancements &enhancements;
 
     const Direct3D12RendererCallbacks &hwCallbacks;
@@ -273,6 +283,11 @@ struct Direct3D12VDPRenderer::Impl {
         /// @brief Whether the FBRAM readback buffer has new content to copy. Set when the FBRAM download command is
         /// submitted.
         uint32 fbramReadbackCopyPending = false;
+        /// @brief Transparent mesh buffers from a loaded save state, uploaded by the next `VDP1UploadFBRAM` instead
+        /// of clearing the mesh buffers. Indexing: [altField][fbIndex], as in the save state.
+        std::array<std::array<std::array<uint8, kVDP1FBRAMSize>, 2>, 2> pendingMeshFBRAM{};
+        /// @brief Whether `pendingMeshFBRAM` holds data to upload.
+        bool pendingMeshFBRAMValid = false;
 
         // ---------------------------------------------------------------------
 
@@ -1391,9 +1406,9 @@ struct Direct3D12VDPRenderer::Impl {
 
         // VDP1 FBRAM download buffer
         {
-            // Allocate enough room to download the standard VDP1 FBRAM.
-            // TODO: add deinterlace and transparent mesh buffers to save state
-            static constexpr UINT64 kSize = kVDP1FBRAMSize * 2;
+            // Room for all four FBRAM-sized buffers (main, deinterlace alternate field, main and alternate
+            // transparent mesh), so save states and framebuffer dumps can read the enhancement buffers too.
+            static constexpr UINT64 kSize = kVDP1FBRAMSize * 2 * 4;
 
             auto builder = vdp1.fbramDownloadBuffer.BufferBuilder(kSize);
             builder.InitialState(D3D12_RESOURCE_STATE_COPY_DEST);
@@ -2096,12 +2111,22 @@ struct Direct3D12VDPRenderer::Impl {
 
             // At this point, we really should be able to allocate the buffer
             if (!uploadBuffer.Allocate(size, alignment, computeFence->GetCompletedValue(), outAlloc)) {
-                // TODO: consider increasing the upload buffer size or allocating overflow buffers.
-                // For now we'll just log the error and fail
+                // The space is held by uploads recorded in the current, not yet submitted, command list (a very busy
+                // frame). Submit that work, wait for it and retry: the ring is free afterwards. Everything recorded so
+                // far runs in order, and bindings are set again before each dispatch.
+                if (auto submitted = SubmitCommandList()) {
+                    uploadBuffer.EndFrame(submitted.Value());
+                    computeFence.Wait(INFINITE, submitted.Value());
+                    if (uploadBuffer.Allocate(size, alignment, computeFence->GetCompletedValue(), outAlloc)) {
+                        devlog::debug<grp::dx12_base>("Upload buffer was full; submitted pending work early");
+                        return {};
+                    }
+                }
                 YMIR_DEV_CHECK();
                 std::string message = fmt::format("Failed to allocate {} bytes (align {}) in {} upload buffer", size,
                                                   alignment, uploadBuffer.GetDebugName());
                 devlog::warn<grp::dx12_vdp2>("{}", message);
+                Fail(message);
                 return util::ErrorMessage{std::move(message)};
             }
         }
@@ -2148,6 +2173,88 @@ struct Direct3D12VDPRenderer::Impl {
 
         // Copy downloaded FBRAM
         memcpy(vdpState.mem1.FBRAM.data(), vdp1.fbramDownloadBufferPtr, kVDP1FBRAMSize * 2);
+    }
+
+    /// @brief Downloads all four FBRAM-sized buffers (main, deinterlace alternate field, main and alternate
+    /// transparent mesh; two framebuffers each) and waits for the GPU.
+    /// @return a pointer to the downloaded data (`kVDP1FBRAMSize * 2 * 4` bytes, valid until the next download), or
+    /// `nullptr` on failure
+    const uint8 *VDP1DownloadAllFBRAM() {
+        static constexpr size_t kFrameSize = kVDP1FBRAMSize * 2;
+        if (vdp1.action != VDP1Action::FBRAMWrite) {
+            VDP1FlushWork();
+        }
+        barrierTracker.TransitionBuffer(vdp1.fbramBuffer.GetPointer(), D3D12_RESOURCE_STATE_COPY_SOURCE,
+                                        D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_SOURCE);
+        barrierTracker.Flush(cmdList);
+        cmdList->CopyBufferRegion(vdp1.fbramDownloadBuffer.GetPointer(), 0, vdp1.fbramBuffer.GetPointer(), 0,
+                                  kFrameSize * 4);
+        // The standard FBRAM copy is in the download buffer now; any pending one is superseded.
+        vdp1.fbramReadbackCopyPending = false;
+
+        auto result = SubmitCommandList();
+        if (!result) {
+            devlog::warn<grp::dx12_base>("Failed to submit command list: {}", result.Error().message);
+            return nullptr;
+        }
+        computeFence.Wait(INFINITE, result.Value());
+        return static_cast<const uint8 *>(vdp1.fbramDownloadBufferPtr);
+    }
+
+    /// @brief Syncs FBRAM before a save state. With transparent meshes on, downloads all buffers in one GPU round
+    /// trip and keeps the mesh buffers for `SaveState`; otherwise the usual FBRAM sync.
+    void VDP1PreSaveStateSync() {
+        static constexpr size_t kFrameSize = kVDP1FBRAMSize * 2;
+        savedMeshFBRAMValid = false;
+        if (!enhancements.transparentMeshes) {
+            VDP1SyncFB();
+            return;
+        }
+        const uint8 *data = VDP1DownloadAllFBRAM();
+        if (data == nullptr) {
+            return;
+        }
+        memcpy(vdpState.mem1.FBRAM.data(), data, kFrameSize);
+        for (size_t alt = 0; alt < 2; ++alt) {
+            for (size_t fb = 0; fb < 2; ++fb) {
+                memcpy(savedMeshFBRAM[alt][fb].data(), data + kFrameSize * (2 + alt) + kVDP1FBRAMSize * fb,
+                       kVDP1FBRAMSize);
+            }
+        }
+        savedMeshFBRAMValid = true;
+    }
+
+    /// @brief Mesh buffers downloaded by `VDP1PreSaveStateSync` ([altField][fbIndex]).
+    std::array<std::array<std::array<uint8, kVDP1FBRAMSize>, 2>, 2> savedMeshFBRAM{};
+    bool savedMeshFBRAMValid = false;
+
+    /// @brief Writes the enhancement framebuffers in the same order as the software renderer: deinterlace alternate
+    /// field (draw, display), then main and alternate transparent mesh buffers (draw, display each).
+    void VDP1DumpExtraFramebuffers(std::ostream &out) {
+        static constexpr size_t kFrameSize = kVDP1FBRAMSize * 2;
+        if (!enhancements.deinterlace && !enhancements.transparentMeshes) {
+            return;
+        }
+        const uint8 *data = VDP1DownloadAllFBRAM();
+        if (data == nullptr) {
+            return;
+        }
+        const size_t drawFB = vdpState.fbIndex.draw;
+        const size_t dispFB = vdpState.fbIndex.display;
+        auto write = [&](size_t buffer, size_t fb) {
+            out.write(reinterpret_cast<const char *>(data + kFrameSize * buffer + kVDP1FBRAMSize * fb),
+                      kVDP1FBRAMSize);
+        };
+        if (enhancements.deinterlace) {
+            write(1, drawFB);
+            write(1, dispFB);
+        }
+        if (enhancements.transparentMeshes) {
+            write(2, drawFB);
+            write(2, dispFB);
+            write(3, drawFB);
+            write(3, dispFB);
+        }
     }
 
     void VDP1SyncFB() {
@@ -2237,7 +2344,27 @@ struct Direct3D12VDPRenderer::Impl {
             cmdList->CopyBufferRegion(dstResource, kFrameSize * 1, uploadBufferPtr, alloc.offset, kFrameSize);
         }
 
-        if (enhancements.transparentMeshes) {
+        if (enhancements.transparentMeshes && vdp1.pendingMeshFBRAMValid) {
+            // Restore the mesh buffers from a loaded save state
+            // Buffers 2 and 3 are the main and alternate mesh buffers respectively
+            vdp1.pendingMeshFBRAMValid = false;
+            UploadAllocation meshAlloc{};
+            if (auto result = AllocateUploadBuffer(uploadBuffer, kFrameSize * 2, 4, meshAlloc); !result) {
+                return util::ErrorMessage{
+                    fmt::format("Failed to allocate upload buffer for VDP1 mesh FBRAM: {}", result.Error().message)};
+            }
+            auto *meshData = static_cast<uint8 *>(meshAlloc.data);
+            for (size_t alt = 0; alt < 2; ++alt) {
+                for (size_t fb = 0; fb < 2; ++fb) {
+                    memcpy(meshData + kFrameSize * alt + kVDP1FBRAMSize * fb, vdp1.pendingMeshFBRAM[alt][fb].data(),
+                           kVDP1FBRAMSize);
+                }
+            }
+            barrierTracker.TransitionBuffer(dstResource, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_BARRIER_SYNC_COPY,
+                                            D3D12_BARRIER_ACCESS_COPY_DEST);
+            barrierTracker.Flush(cmdList);
+            cmdList->CopyBufferRegion(dstResource, kFrameSize * 2, uploadBufferPtr, meshAlloc.offset, kFrameSize * 2);
+        } else if (enhancements.transparentMeshes) {
             // Transition to UAV usage for clearing
             barrierTracker.TransitionBuffer(dstResource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                             D3D12_BARRIER_SYNC_COMPUTE_SHADING, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
@@ -2255,6 +2382,9 @@ struct Direct3D12VDPRenderer::Impl {
             cmdList->ClearUnorderedAccessViewUint(vdp1.fbramWriteDescs.GetGPUHandle(1), vdp1.fbramUAV.cpuHandle,
                                                   dstResource, kClearValue, 1, &rect);
         }
+
+        // A loaded state's mesh buffers only apply to this upload
+        vdp1.pendingMeshFBRAMValid = false;
 
         // No longer dirty
         vdp1.fbramDirty.ClearAll();
@@ -4525,6 +4655,11 @@ struct Direct3D12VDPRenderer::Impl {
         cmdList->Close();
         cmdQueue->ExecuteCommandLists(1, cmdList.GetAddressOfBase());
 
+        // A lost device (driver reset, GPU hang) makes every later frame fail
+        if (HRESULT reason = device->GetDeviceRemovedReason(); FAILED(reason)) {
+            Fail(fmt::format("device removed, reason {:X}", static_cast<uint32>(reason)));
+        }
+
         // Advance frame
         uploadBuffer.EndFrame(frames.GetNextFenceValue());
         frames.MoveToNextFrame(computeFence, cmdQueue);
@@ -4546,6 +4681,9 @@ struct Direct3D12VDPRenderer::Impl {
 
         // Advance the fence
         auto result = frames.IncrementFence(computeFence, cmdQueue);
+        if (!result) {
+            Fail(result.Error().message);
+        }
 
         // Setup command list
         FrameContext &currFrame = frames.GetCurrentFrame();
@@ -4602,6 +4740,10 @@ bool Direct3D12VDPRenderer::IsValid() const {
     return true;
 }
 
+bool Direct3D12VDPRenderer::HasFailed() const {
+    return m_impl->failed.load(std::memory_order_acquire);
+}
+
 void Direct3D12VDPRenderer::Reset(bool hard) {
     m_impl->Reset();
 }
@@ -4610,7 +4752,7 @@ void Direct3D12VDPRenderer::Reset(bool hard) {
 // Save states
 
 void Direct3D12VDPRenderer::PreSaveStateSync() {
-    m_impl->VDP1SyncFB();
+    m_impl->VDP1PreSaveStateSync();
 }
 
 void Direct3D12VDPRenderer::PostLoadStateSync() {
@@ -4628,13 +4770,40 @@ void Direct3D12VDPRenderer::PostLoadStateSync() {
     ++m_impl->vdp2.composeParamsGeneration;
 }
 
-void Direct3D12VDPRenderer::SaveState(savestate::VDPSaveState::VDPRendererSaveState &state) {}
+void Direct3D12VDPRenderer::SaveState(savestate::VDPSaveState::VDPRendererSaveState &state) {
+    // Same contents as the software renderer's, so states move between renderers. The software renderer's VRAM fetcher
+    // state has no counterpart here and is saved empty.
+    state.vdp1State.doubleV = m_impl->vdp1.doubleV;
+    // Mesh buffers as downloaded by PreSaveStateSync; zeros when the enhancement is off, as the software renderer
+    // keeps them.
+    for (size_t alt = 0; alt < 2; ++alt) {
+        for (size_t fb = 0; fb < 2; ++fb) {
+            if (m_impl->savedMeshFBRAMValid) {
+                state.vdp1State.meshFBRAM[alt][fb] = m_impl->savedMeshFBRAM[alt][fb];
+            } else {
+                state.vdp1State.meshFBRAM[alt][fb].fill(0);
+            }
+        }
+    }
+    for (auto &fetchers : state.vramFetchers) {
+        for (auto &fetcher : fetchers) {
+            fetcher = {};
+        }
+    }
+    state.vcellScrollInc = m_impl->vdpState.regs2.vcellScrollInc;
+}
 
 bool Direct3D12VDPRenderer::ValidateState(const savestate::VDPSaveState::VDPRendererSaveState &state) const {
     return true;
 }
 
-void Direct3D12VDPRenderer::LoadState(const savestate::VDPSaveState::VDPRendererSaveState &state) {}
+void Direct3D12VDPRenderer::LoadState(const savestate::VDPSaveState::VDPRendererSaveState &state) {
+    m_impl->vdp1.doubleV = state.vdp1State.doubleV;
+    // Uploaded by PostLoadStateSync
+    m_impl->vdp1.pendingMeshFBRAM = state.vdp1State.meshFBRAM;
+    m_impl->vdp1.pendingMeshFBRAMValid = true;
+    m_impl->vdpState.regs2.vcellScrollInc = state.vcellScrollInc;
+}
 
 // -----------------------------------------------------------------------------
 // VDP1 memory and register writes
@@ -4704,7 +4873,7 @@ void Direct3D12VDPRenderer::UpdateEnabledLayers() {
 // Utilities
 
 void Direct3D12VDPRenderer::DumpExtraVDP1Framebuffers(std::ostream &out) const {
-    // TODO: pause the world, download mesh buffers, copy to output
+    m_impl->VDP1DumpExtraFramebuffers(out);
 }
 
 // -----------------------------------------------------------------------------
