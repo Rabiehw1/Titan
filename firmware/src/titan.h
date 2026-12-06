@@ -25,6 +25,7 @@
 #define VEC_MASTER          0x06000000u /* master VBR: 256 vectors */
 #define VEC_SLAVE           0x06000400u /* slave VBR */
 #define BIOS_PERSISTENT     0x06000210u /* power-persistent bytes */
+#define BIOS_VDP2_IMAGE     0x06000260u /* -> VDP2 register image buffer */
 #define BIOS_SLAVE_ENTRY    0x06000250u /* vector 0x94: slave entry point */
 #define BIOS_CD_PLAYER      0x0600026Cu /* -> run the CD player */
 #define BIOS_CHGUIPR        0x06000280u /* -> set SCU priority table */
@@ -47,6 +48,8 @@
 #define TITAN_SCU_HANDLERS  0x06000C00u /* 32 handler pointers */
 #define TITAN_VARS          0x06000C80u
 #define TITAN_BUP_TABLE     0x06000E40u /* backup library function table */
+#define TITAN_VDP2_IMAGE    0x06000E80u /* VDP2 register image (0x120 bytes) */
+#define TITAN_VDP2_IMAGE_SIZE 0x120u
 #define TITAN_STACK_TOP     0x06002000u
 
 /* Where homebrew and games are loaded (libyaul's ip.x and yaul.x). */

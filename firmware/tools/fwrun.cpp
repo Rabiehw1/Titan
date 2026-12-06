@@ -13,9 +13,10 @@
 // --pad 1 connects a control pad to port 1; --input also presses buttons on
 // it (S start, A B C X Y Z L R, U D < > directions) at the given frames.
 // --shots saves the screen every `every` frames as prefix-NNNNN.png.
+// --vdp2regs 1 prints the VDP2 registers at the end of the run.
 // --at address prints the arguments each time a firmware entry point runs.
 // --sectors fad:count prints the mode and subheader of disc sectors and exits.
-// --watchw address reports CPU writes to a longword (at most one per frame).
+// --watchw/--watchr address reports CPU writes/reads to a longword (at most one per frame).
 // All of these show addresses and register values only, never code bytes.
 //
 // --trace steps the master SH-2 one instruction at a time until its PC is
@@ -110,6 +111,7 @@ struct Press {
 std::vector<Press> g_presses;
 std::string g_shotPrefix;
 uint32_t g_watch = 0;
+ymir::debug::WatchpointFlags g_watchFlags = ymir::debug::WatchpointFlags::Write;
 uint32_t g_sectorFad = 0, g_sectorCount = 0;
 unsigned g_shotEvery = 0;
 
@@ -173,6 +175,7 @@ struct SCULog : ymir::debug::ISCUTracer {
 
 unsigned g_callFrom = ~0u, g_callTo = 0;
 uint32_t g_atPC = ~0u;
+bool g_vdp2Regs = false;
 
 // Logs call targets (addresses only) on the master SH-2 in a frame range.
 struct CallLog : ymir::debug::ISH2Tracer {
@@ -253,6 +256,8 @@ int main(int argc, char **argv) {
                 }
                 pos = end + 1;
             }
+        } else if (!std::strcmp(argv[i], "--vdp2regs")) {
+            g_vdp2Regs = std::atoi(argv[i + 1]) != 0;
         } else if (!std::strcmp(argv[i], "--at")) {
             g_atPC = uint32_t(std::stoul(argv[i + 1], nullptr, 16));
             if (g_callFrom == ~0u) {
@@ -260,8 +265,9 @@ int main(int argc, char **argv) {
             }
         } else if (!std::strcmp(argv[i], "--sectors")) {
             std::sscanf(argv[i + 1], "%x:%u", &g_sectorFad, &g_sectorCount);
-        } else if (!std::strcmp(argv[i], "--watchw")) {
+        } else if (!std::strcmp(argv[i], "--watchw") || !std::strcmp(argv[i], "--watchr")) {
             g_watch = uint32_t(std::stoul(argv[i + 1], nullptr, 16));
+            g_watchFlags = argv[i][7] == 'r' ? ymir::debug::WatchpointFlags::Read : ymir::debug::WatchpointFlags::Write;
         } else if (!std::strcmp(argv[i], "--shots")) {
             // prefix:every - saves a PNG every `every` frames
             std::string v = argv[i + 1];
@@ -361,21 +367,24 @@ int main(int argc, char **argv) {
         }
         if (g_watch) {
             saturn->EnableDebugTracing(true);
-            saturn->masterSH2.AddWatchpoint(g_watch, ymir::debug::WatchpointFlags::Write);
-            saturn->slaveSH2.AddWatchpoint(g_watch, ymir::debug::WatchpointFlags::Write);
+            saturn->masterSH2.AddWatchpoint(g_watch, g_watchFlags);
+            saturn->slaveSH2.AddWatchpoint(g_watch, g_watchFlags);
             auto *sat = saturn.get();
             static ymir::Saturn *s_sat;
             s_sat = sat;
             saturn->SetDebugBreakRaisedCallback({nullptr, [](const ymir::debug::DebugBreakInfo &info, void *) {
                                                      auto &m = s_sat->masterSH2.GetProbe();
-                                                     std::printf("[%5u] write to %08X: master PC=%08X PR=%08X "
-                                                                 "R4=%08X\n",
-                                                                 g_frameNo, g_watch, m.PC(), m.PR(), m.R(4));
+                                                     std::printf("[%5u] access to %08X: master PC=%08X PR=%08X regs",
+                                                                 g_frameNo, g_watch, m.PC(), m.PR());
+                                                     for (int r = 0; r < 16; r++) {
+                                                         std::printf(" %08X", m.R(r));
+                                                     }
+                                                     std::printf("\n");
                                                      (void)info;
                                                      s_sat->masterSH2.RemoveWatchpoint(
-                                                         g_watch, ymir::debug::WatchpointFlags::Write);
+                                                         g_watch, g_watchFlags);
                                                      s_sat->slaveSH2.RemoveWatchpoint(
-                                                         g_watch, ymir::debug::WatchpointFlags::Write);
+                                                         g_watch, g_watchFlags);
                                                  }});
         }
         uint32_t lastTraps = 0;
@@ -383,8 +392,8 @@ int main(int argc, char **argv) {
             g_frameNo = f;
             saturn->RunFrame();
             if (g_watch) {
-                saturn->masterSH2.AddWatchpoint(g_watch, ymir::debug::WatchpointFlags::Write);
-                saturn->slaveSH2.AddWatchpoint(g_watch, ymir::debug::WatchpointFlags::Write);
+                saturn->masterSH2.AddWatchpoint(g_watch, g_watchFlags);
+                saturn->slaveSH2.AddWatchpoint(g_watch, g_watchFlags);
             }
             if (g_shotEvery && (f + 1) % g_shotEvery == 0) {
                 char name[32];
@@ -418,6 +427,16 @@ int main(int argc, char **argv) {
                     probe.R(r + 2), r + 3, r + 3 < 16 ? probe.R(r + 3) : 0);
     }
     PrintLog(*saturn);
+    if (g_vdp2Regs) {
+        const auto &regs = saturn->VDP.GetProbe().GetVDP2Regs();
+        for (uint32_t r = 0; r < 0x120; r += 16) {
+            std::printf("vdp2 %03X:", r);
+            for (uint32_t k = 0; k < 16; k += 2) {
+                std::printf(" %04X", regs.Read<true>(r + k));
+            }
+            std::printf("\n");
+        }
+    }
     for (const auto &[addr, count] : peeks) {
         std::printf("%08X:", addr);
         for (uint32_t i = 0; i < count; i++) {

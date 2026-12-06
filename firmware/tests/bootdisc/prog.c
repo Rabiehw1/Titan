@@ -9,7 +9,8 @@
  * [8] CD block HIRQ "disc changed" bit at start (0: cleared)
  * [9] backup library: internal device entry (device << 16 | partitions)
  * [10] backup library results: status, write, read, verify (one byte each)
- * [11] backup library: files listed by dir  [12] read-back matched (1) */
+ * [11] backup library: files listed by dir  [12] read-back matched (1)
+ * [13] the VDP2 register image buffer at *0x06000260 holds what was written */
 
 
 
@@ -100,6 +101,11 @@ void start(void)
     RESULTS[6] = ((uint32_t (*)(uint32_t, uint32_t)) * (volatile uint32_t *)0x000005E4)(0x11, 0x22);
     RESULTS[7] = ((uint32_t (*)(uint32_t, uint32_t)) * (volatile uint32_t *)0x06000360)(0x33, 0x44);
     bup_test();
+    {
+        volatile uint16_t *image = *(volatile uint16_t **)0x06000260;
+        image[0x11E / 2] = 0x1234;
+        RESULTS[13] = image[0x11E / 2];
+    }
 
     if (TEST_CLOCK) {
         ((void (*)(uint32_t))BIOS_FN(0x06000320))(1); /* SYS_CHGSYSCK: 352 */

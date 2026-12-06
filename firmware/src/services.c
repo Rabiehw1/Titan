@@ -229,8 +229,9 @@ void titan_services_init(void)
 
     /* The BIOS RAM pointer slots the firmware doesn't fill (vectors
      * 0x80-0xFF) point to traps, so a program calling one shows up in the
-     * trap records. Left as data: the power-persistent bytes (0x210-0x22F)
-     * and the slave entry (0x250); the services set below replace theirs. */
+     * trap records. Left as data: the power-persistent bytes (0x210-0x22F),
+     * the VDP2 image pointer (0x260) and the slave entry (0x250); the
+     * services set below replace theirs. */
     /* Keep the records across a restart from the CD player entry, so the
      * boot that gave up stays visible; clear them on a fresh start. */
     if (REG32(UNCACHED(TITAN_VARS + 8)) != 0x52455354u) {
@@ -239,13 +240,21 @@ void titan_services_init(void)
     REG32(UNCACHED(TITAN_VARS + 8)) = 0;
     for (unsigned v = 0x80; v < 0x100; v++) {
         const uint32_t addr = VEC_MASTER + v * 4;
-        if ((addr >= BIOS_PERSISTENT && addr < BIOS_PERSISTENT + 0x20) || addr == BIOS_SLAVE_ENTRY) {
+        if ((addr >= BIOS_PERSISTENT && addr < BIOS_PERSISTENT + 0x20) || addr == BIOS_SLAVE_ENTRY ||
+            addr == BIOS_VDP2_IMAGE) {
             continue;
         }
         VECTORS_MASTER[v] = (uint32_t)(titan_ram_trap_stubs + (v - 0x80) * 4);
     }
 
     REG32(BIOS_SLAVE_ENTRY) = 0;
+    /* 0x06000260 points to a RAM buffer for a VDP2 register image: the
+     * disc's boot code fills it and copies it to VDP2 every V-blank to show
+     * the licence screen. */
+    for (unsigned i = 0; i < TITAN_VDP2_IMAGE_SIZE / 4; i++) {
+        REG32(TITAN_VDP2_IMAGE + i * 4) = 0;
+    }
+    REG32(BIOS_VDP2_IMAGE) = TITAN_VDP2_IMAGE;
     REG32(BIOS_CD_PLAYER) = (uint32_t)sys_cd_player;
     REG32(BIOS_CHGUIPR) = (uint32_t)sys_chguipr;
     titan_bup_setup();
