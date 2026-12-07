@@ -41,16 +41,21 @@ void GraphicsService::RegisterHardwareRendererCallbacks(ymir::vdp::VDP &vdp) {
         {this, [](ID3D12Fence *fence, uint64 fenceValue, uint32 width, uint32 height, uint32 scale,
                   void *ctx) -> ID3D12Resource * {
              auto &graphicsService = *static_cast<GraphicsService *>(ctx);
-             SharedContext &sharedCtx = graphicsService.m_context;
-             if (sharedCtx.screen.videoSync) {
-                 sharedCtx.screen.frameReadyEvent.Set();
-             }
              auto *graphicsContext = graphicsService.GetGraphicsContext().As<Direct3D12GraphicsContext>();
              if (graphicsContext == nullptr) {
                  return nullptr;
              }
              return graphicsContext->GetNextDisplayOutputTexture(fence, fenceValue, width, height, scale);
          }});
+    vdp.SetDirect3D12FrameCopySubmittedCallback({this, [](bool submitted, void *ctx) {
+        auto &service = *static_cast<GraphicsService *>(ctx);
+        if (auto *graphics = service.GetGraphicsContext().As<Direct3D12GraphicsContext>()) {
+            graphics->CompleteDisplayOutputTexture(submitted);
+        }
+        if (service.m_context.screen.videoSync) {
+            service.m_context.screen.frameReadyEvent.Set();
+        }
+    }});
 #endif
 #if YMIR_PLATFORM_HAS_VULKAN
     vdp.SetVulkanFrameCopyRequestCallback(

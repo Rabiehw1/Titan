@@ -171,6 +171,13 @@ public:
             m_d3d12RendererCallbacks.FrameCopyRequest = callback;
         }
     }
+
+    void SetDirect3D12FrameCopySubmittedCallback(util::OptionalCallback<void(bool)> callback) {
+        m_d3d12RendererCallbacks.FrameCopySubmitted = callback;
+        if (auto *hwRenderer = m_renderer->As<VDPRendererType::Direct3D12>()) {
+            hwRenderer->HwCallbacks.FrameCopySubmitted = callback;
+        }
+    }
 #endif
 
 #if YMIR_PLATFORM_HAS_VULKAN

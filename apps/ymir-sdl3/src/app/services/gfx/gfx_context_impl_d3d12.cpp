@@ -213,7 +213,10 @@ struct Direct3D12GraphicsContext::Impl {
     static constexpr size_t kInvalidFrameIndex = -1;
     std::mutex displayMutex;
     std::array<DisplayFrameContext, kFrameCount + 1> displayFrames;
-    size_t computeDisplayFrame = 0;
+    // Frame reserved by the VDP renderer whose copy is not submitted yet; never shown or waited on
+    size_t pendingDisplayFrame = kInvalidFrameIndex;
+    // Latest frame whose copy and fence signal were submitted
+    size_t computeDisplayFrame = kInvalidFrameIndex;
     size_t graphicsDisplayFrame = kInvalidFrameIndex;
     size_t acquiredDisplayFrame = kInvalidFrameIndex;
     uint32 displayScale = 0;
@@ -640,8 +643,7 @@ struct Direct3D12GraphicsContext::Impl {
         textures.clear();
         displayFrames = {};
         requestedDisplayScale = displayScale = failedDisplayScale = 0;
-        graphicsDisplayFrame = acquiredDisplayFrame = kInvalidFrameIndex;
-        computeDisplayFrame = 0;
+        graphicsDisplayFrame = acquiredDisplayFrame = pendingDisplayFrame = computeDisplayFrame = kInvalidFrameIndex;
         for (UINT n = 0; n < kFrameCount; n++) {
             frames[n].renderTarget.Destroy();
             frames[n].cmdAlloc.Destroy();
@@ -1566,7 +1568,7 @@ struct Direct3D12GraphicsContext::Impl {
     void UpdateDisplayTextures() {
         if (requestedDisplayScale == displayScale ||
             (failedDisplayScale != 0 && requestedDisplayScale == failedDisplayScale) ||
-            acquiredDisplayFrame != kInvalidFrameIndex) {
+            acquiredDisplayFrame != kInvalidFrameIndex || pendingDisplayFrame != kInvalidFrameIndex) {
             return;
         }
 
@@ -1631,7 +1633,7 @@ struct Direct3D12GraphicsContext::Impl {
 
         displayFrames = std::move(newFrames);
         displayScale = requestedDisplayScale;
-        computeDisplayFrame = 0;
+        computeDisplayFrame = kInvalidFrameIndex;
         graphicsDisplayFrame = kInvalidFrameIndex;
     }
 
@@ -1642,15 +1644,17 @@ struct Direct3D12GraphicsContext::Impl {
             requestedDisplayScale = scale;
             failedDisplayScale = 0;
         }
-        if (scale != displayScale) {
+        if (scale != displayScale || pendingDisplayFrame != kInvalidFrameIndex) {
             return nullptr;
         }
         const UINT64 completed = fenceFrame.GetCompletedValue();
         for (size_t offset = 1; offset <= displayFrames.size(); ++offset) {
-            const size_t i = (computeDisplayFrame + offset) % displayFrames.size();
+            const size_t start = computeDisplayFrame == kInvalidFrameIndex ? 0 : computeDisplayFrame;
+            const size_t i = (start + offset) % displayFrames.size();
             auto &frame = displayFrames[i];
-            if (i != graphicsDisplayFrame && i != acquiredDisplayFrame && frame.graphicsFenceValue <= completed) {
-                computeDisplayFrame = i;
+            if (i != computeDisplayFrame && i != graphicsDisplayFrame && i != acquiredDisplayFrame &&
+                frame.graphicsFenceValue <= completed) {
+                pendingDisplayFrame = i;
                 frame.computeFence = fence;
                 frame.computeFenceValue = fenceValue;
                 frame.width = width;
@@ -1661,10 +1665,26 @@ struct Direct3D12GraphicsContext::Impl {
         return nullptr;
     }
 
+    void CompleteDisplayOutputTexture(bool submitted) {
+        std::unique_lock lock{displayMutex};
+        if (pendingDisplayFrame == kInvalidFrameIndex) {
+            return;
+        }
+        if (submitted) {
+            computeDisplayFrame = pendingDisplayFrame;
+        } else {
+            // The fence value will never be signaled; forget it so nothing waits on it
+            displayFrames[pendingDisplayFrame].computeFence = nullptr;
+            displayFrames[pendingDisplayFrame].computeFenceValue = 0;
+        }
+        pendingDisplayFrame = kInvalidFrameIndex;
+    }
+
     std::optional<DisplayTextureSpec> AcquireCurrentDisplayOutputTexture() {
         std::unique_lock lock{displayMutex};
         UpdateDisplayTextures();
-        if (requestedDisplayScale == 0 || !displayFrames[computeDisplayFrame].computeFence) {
+        if (requestedDisplayScale == 0 || computeDisplayFrame == kInvalidFrameIndex ||
+            !displayFrames[computeDisplayFrame].computeFence) {
             return std::nullopt;
         }
 
@@ -1783,7 +1803,7 @@ struct Direct3D12GraphicsContext::Impl {
     void ResetDisplayOutputTextures() {
         std::unique_lock lock{displayMutex};
         requestedDisplayScale = failedDisplayScale = 0;
-        graphicsDisplayFrame = kInvalidFrameIndex;
+        graphicsDisplayFrame = computeDisplayFrame = pendingDisplayFrame = kInvalidFrameIndex;
     }
 
     util::ValueResult<size_t> DownloadDisplayOutputTexture(void *buffer, size_t size) {
@@ -1795,6 +1815,9 @@ struct Direct3D12GraphicsContext::Impl {
         const auto *texture = GetTexture(frame.textureID);
         const uint32 width = frame.width * displayScale;
         const uint32 height = frame.height * displayScale;
+        if (width == 0 || height == 0) {
+            return 0;
+        }
         const size_t rowSize = size_t(width) * sizeof(uint32);
         const size_t pitch = size_t(ymir::vdp::kMaxResH) * kDisplayTextureMaxScale * sizeof(uint32);
         if (size < (height - 1) * pitch + rowSize) {
@@ -2034,6 +2057,10 @@ ID3D12Device *Direct3D12GraphicsContext::GetDevice() const {
 ID3D12Resource *Direct3D12GraphicsContext::GetNextDisplayOutputTexture(ID3D12Fence *fence, uint64 fenceValue,
                                                                        uint32 width, uint32 height, uint32 scale) {
     return m_impl->GetNextDisplayOutputTexture(fence, fenceValue, width, height, scale);
+}
+
+void Direct3D12GraphicsContext::CompleteDisplayOutputTexture(bool submitted) {
+    m_impl->CompleteDisplayOutputTexture(submitted);
 }
 
 } // namespace app::gfx

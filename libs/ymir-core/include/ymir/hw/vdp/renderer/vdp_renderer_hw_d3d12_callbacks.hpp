@@ -34,6 +34,8 @@ using CBDirect3D12FrameCopyRequestCallback =
 /// @brief Callbacks specific to the Direct3D 12 VDP renderer.
 struct Direct3D12RendererCallbacks {
     CBDirect3D12FrameCopyRequestCallback FrameCopyRequest;
+    /// Completes the frame-copy request after queue submission, even if the copy was skipped or failed.
+    util::OptionalCallback<void(bool submitted)> FrameCopySubmitted;
 };
 
 } // namespace ymir::vdp

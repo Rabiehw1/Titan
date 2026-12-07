@@ -2147,6 +2147,9 @@ struct VulkanGraphicsContext::Impl {
         const auto *texture = GetTexture(frame.textureID);
         const uint32 width = frame.width * displayScale;
         const uint32 height = frame.height * displayScale;
+        if (width == 0 || height == 0) {
+            return 0;
+        }
         const size_t rowSize = size_t(width) * sizeof(uint32);
         const size_t pitch = size_t(ymir::vdp::kMaxResH) * kDisplayTextureMaxScale * sizeof(uint32);
         if (size < (height - 1) * pitch + rowSize) {

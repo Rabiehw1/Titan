@@ -5457,13 +5457,17 @@ struct Direct3D12VDPRenderer::Impl {
         cmdQueue->ExecuteCommandLists(1, cmdList.GetAddressOfBase());
 
         // A lost device (driver reset, GPU hang) makes every later frame fail
-        if (HRESULT reason = device->GetDeviceRemovedReason(); FAILED(reason)) {
-            Fail(fmt::format("device removed, reason {:X}", static_cast<uint32>(reason)));
+        const HRESULT removedReason = device->GetDeviceRemovedReason();
+        if (FAILED(removedReason)) {
+            Fail(fmt::format("device removed, reason {:X}", static_cast<uint32>(removedReason)));
         }
 
-        // Advance frame
+        // Advance frame; this signals the fence value handed to the frontend with the copy request
         uploadBuffer.EndFrame(frames.GetNextFenceValue());
         frames.MoveToNextFrame(computeFence, cmdQueue);
+
+        // Publish the frame only after its copy and fence signal are on the queue
+        hwCallbacks.FrameCopySubmitted(SUCCEEDED(removedReason));
 
         // Setup command list
         FrameContext &nextFrame = frames.GetCurrentFrame();
