@@ -182,9 +182,11 @@ struct Direct3D12GraphicsContext::Impl {
         bool isRenderTarget;
 
         void Destroy(DescriptorHeapAllocator &resourceHeapAlloc, DescriptorHeapAllocator &rtvHeapAlloc) {
-            for (int i = 0; i < kFrameCount; ++i) {
-                stagingBuffers[i]->Unmap(0, nullptr);
-                stagingBuffers[i].Destroy();
+            for (auto &stagingBuffer : stagingBuffers) {
+                if (stagingBuffer) {
+                    stagingBuffer->Unmap(0, nullptr);
+                    stagingBuffer.Destroy();
+                }
             }
             texture.Destroy();
             resourceHeapAlloc.Free(srvIndex);
