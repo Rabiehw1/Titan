@@ -1538,8 +1538,10 @@ struct Direct3D12GraphicsContext::Impl {
                                   D3D12_BARRIER_ACCESS accessBefore, D3D12_BARRIER_ACCESS accessAfter) {
         if (auto *enhanced = GetCommandListForEnhancedBarriers(list)) {
             const D3D12_TEXTURE_BARRIER barrier{
-                .SyncBefore = D3D12_BARRIER_SYNC_ALL,
-                .SyncAfter = D3D12_BARRIER_SYNC_ALL,
+                .SyncBefore = accessBefore == D3D12_BARRIER_ACCESS_NO_ACCESS ? D3D12_BARRIER_SYNC_NONE
+                                                                            : D3D12_BARRIER_SYNC_COPY,
+                .SyncAfter = accessAfter == D3D12_BARRIER_ACCESS_NO_ACCESS ? D3D12_BARRIER_SYNC_NONE
+                                                                          : D3D12_BARRIER_SYNC_COPY,
                 .AccessBefore = accessBefore,
                 .AccessAfter = accessAfter,
                 .LayoutBefore = layoutBefore,
@@ -1596,7 +1598,7 @@ struct Direct3D12GraphicsContext::Impl {
                     TransitionDisplayTexture(cmdListOps, frame.resource, D3D12_RESOURCE_STATE_COMMON,
                                              D3D12_RESOURCE_STATE_COPY_DEST, D3D12_BARRIER_LAYOUT_COMMON,
                                              D3D12_BARRIER_LAYOUT_COPY_DEST, D3D12_BARRIER_ACCESS_NO_ACCESS,
-                                             D3D12_BARRIER_ACCESS_COPY_DEST);
+                                             D3D12_BARRIER_ACCESS_NO_ACCESS);
                 }
                 success = FinishDisplayOps();
             } else {
@@ -1621,6 +1623,8 @@ struct Direct3D12GraphicsContext::Impl {
             }
         }
         if (!success) {
+            SDL_LogError(SDL_LOG_CATEGORY_RENDER, "Could not prepare %ux Direct3D 12 display output (device status 0x%08lX)",
+                         requestedDisplayScale, static_cast<unsigned long>(device->GetDeviceRemovedReason()));
             failedDisplayScale = requestedDisplayScale;
             return;
         }
