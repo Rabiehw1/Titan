@@ -123,8 +123,8 @@ uint4 LayerIn(uint2 pos, uint layer) {
     if (kScale > 1 && layer >= kBGLayerSprite) {
         return g_hiSpriteIn[uint3(g_hiPos, layer - kBGLayerSprite)];
     }
-    if (kScale > 1 && (layer == kBGLayerRBG0 || layer == kBGLayerRBG1)) {
-        return g_hiRBGIn[uint3(g_hiPos, layer - kBGLayerRBG0)];
+    if (kScale > 1 && layer <= kBGLayerRBG1) {
+        return g_hiRBGIn[uint3(g_hiPos, layer)]; // hi-res NBG0-3 and RBG0/1, same slices as g_layerIn
     }
     return g_layerIn[uint3(pos, layer)];
 }

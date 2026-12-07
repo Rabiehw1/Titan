@@ -585,7 +585,7 @@ struct VulkanVDPRenderer::Impl {
         vkc::View hiSpriteAttrsUAV;
         vkc::Resource hiCompositeTexture;
         vkc::View hiCompositeUAV;
-        /// @brief Hi-res RBG0/RBG1 layer outputs (2 slices).
+        /// @brief Hi-res NBG0-3 and RBG0/1 layer outputs (6 slices, as the native layer output).
         vkc::Resource hiRBGTexture;
         vkc::View hiRBGSRV;
         vkc::View hiRBGUAV;
@@ -2070,12 +2070,12 @@ struct VulkanVDPRenderer::Impl {
             !result) {
             return result;
         }
-        if (auto result = CreateTexture(vdp2.hiRBGTexture, Fmt::R8G8B8A8_UINT, kMaxResH * scale, kMaxResV * scale, 2,
+        if (auto result = CreateTexture(vdp2.hiRBGTexture, Fmt::R8G8B8A8_UINT, kMaxResH * scale, kMaxResV * scale, 6,
                                         true,
                                         {
                                             .srv = &vdp2.hiRBGSRV,
                                             .uav = &vdp2.hiRBGUAV,
-                                            .name = "[Ymir-VDP2] Hi-res rotation layers",
+                                            .name = "[Ymir-VDP2] Hi-res background layers",
                                         });
             !result) {
             return result;
@@ -4776,8 +4776,8 @@ struct VulkanVDPRenderer::Impl {
         cmdList->SetComputeRootDescriptorTable(1, frameCtx.drawBGsDescs.GetGPUHandle());
         cmdList->Dispatch(HRes / 32, numLines, 1);
 
-        if (vdp2.hiFrame && (vdpState.regs2.bgEnabled[4] || vdpState.regs2.bgEnabled[5])) {
-            // Hi-res rotation layers, sampled at sub-pixel positions
+        if (vdp2.hiFrame) {
+            // Hi-res NBG0-3 and RBG0/1, sampled at sub-pixel positions
             const uint32 S = vdp1.hires.scale;
             VDP2CommonRenderParams params = vdp2.cpuCommonRenderParams;
             params.enhancements.fbScale = S;

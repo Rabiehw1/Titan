@@ -1057,11 +1057,18 @@ uint4 DrawNBG(uint2 pos, // pixel coordinates
         scrollPos -= scrollPos % mosaic;
     }
 
+    // Hi-res: advance by the sub-pixel fraction of the scroll increment (zoom and fractional scroll get finer steps;
+    // mosaic stays on the native grid). Line-based effects above still use the native pixel.
+    uint2 drawScrollPos = scrollPos;
+    if (kScale > 1 && !mosaicEnable) {
+        drawScrollPos = (fracScrollPos + (scrollInc * g_subNum) / g_subDen) >> 8;
+    }
+
     const bool bitmap = params.base.bitmap;
     if (bitmap) {
-        return FetchBitmapPixel(params.base, params.base.bitmapBaseAddress, scrollPos);
+        return FetchBitmapPixel(params.base, params.base.bitmapBaseAddress, drawScrollPos);
     } else {
-        const uint2 plane = (scrollPos >> (9u + pageShift)) & 1u;
+        const uint2 plane = (drawScrollPos >> (9u + pageShift)) & 1u;
         const uint pageBaseAddress = params.pageBaseAddresses[plane.x | (plane.y << 1u)];
         const uint bank = BitExtract(pageBaseAddress, 17, 2);
         const bool charPatDelay = BitTest(params.base.charPatDelay, bank);
@@ -1097,7 +1104,7 @@ uint4 DrawNBG(uint2 pos, // pixel coordinates
                                                  params.pageBaseAddresses);
             }
         }
-        return FetchScrollNBGPixel(params.base, scrollPos, params.pageBaseAddresses);
+        return FetchScrollNBGPixel(params.base, drawScrollPos, params.pageBaseAddresses);
     }
 }
 
@@ -1311,14 +1318,16 @@ bool InsideColorCalcWindow(uint2 pos) {
 [numthreads(32, 1, 7)]
 void CSMain(uint3 id : SV_DispatchThreadID) {
     if (kScale > 1) {
-        // Hi-res rotation layers: id.xy are hi-res pixels, id.z selects RBG0/RBG1
-        if (id.z >= 2) {
+        // Hi-res background layers: id.xy are hi-res pixels, id.z selects NBG0-3 (0-3) or RBG0/1 (4-5), the same
+        // slices as the native layer output
+        if (id.z >= 6) {
             return;
         }
         const uint2 hiCoord = uint2(id.x, id.y + g_commonParams.startY * kScale);
         g_subNum = hiCoord % kScale;
         g_subDen = uint2(kScale, kScale);
-        g_layerOut[uint3(hiCoord, id.z)] = DrawRBG(hiCoord / kScale, id.z);
+        g_layerOut[uint3(hiCoord, id.z)] =
+            id.z <= 3 ? DrawNBG(hiCoord / kScale, id.z) : DrawRBG(hiCoord / kScale, id.z - 4);
         return;
     }
     const uint2 drawCoord = uint2(id.x, id.y + g_commonParams.startY);

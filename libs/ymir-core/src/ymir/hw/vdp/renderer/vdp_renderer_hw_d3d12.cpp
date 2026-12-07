@@ -2361,8 +2361,8 @@ struct Direct3D12VDPRenderer::Impl {
             !r) {
             return r;
         }
-        if (auto r = makeTexture(vdp2.hiRBGTexture, DXGI_FORMAT_R8G8B8A8_UINT, 2, &vdp2.hiRBGSRV, &vdp2.hiRBGUAV,
-                                 "[Ymir-VDP2] Hi-res rotation layers");
+        if (auto r = makeTexture(vdp2.hiRBGTexture, DXGI_FORMAT_R8G8B8A8_UINT, 6, &vdp2.hiRBGSRV, &vdp2.hiRBGUAV,
+                                 "[Ymir-VDP2] Hi-res background layers");
             !r) {
             return r;
         }
@@ -5270,8 +5270,8 @@ struct Direct3D12VDPRenderer::Impl {
         cmdList->SetComputeRootDescriptorTable(1, frameCtx.drawBGsDescs.GetGPUHandle());
         cmdList->Dispatch(HRes / 32, numLines, 1);
 
-        if (vdp2.hiFrame && (vdpState.regs2.bgEnabled[4] || vdpState.regs2.bgEnabled[5])) {
-            // Hi-res rotation layers, sampled at sub-pixel positions
+        if (vdp2.hiFrame) {
+            // Hi-res NBG0-3 and RBG0/1, sampled at sub-pixel positions
             const uint32 S = vdp1.hires.scale;
             TextureToUAV(vdp2.hiRBGTexture.GetPointer());
             barrierTracker.Flush(cmdList);

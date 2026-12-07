@@ -15,7 +15,7 @@ identical to the software renderer in `titan-rcompare`.
 | VDP1 polygons/sprites | Drawn a second time into a hi-res framebuffer (`hiFbram`, same layout as FBRAM, every size ×S²). |
 | Native FBRAM | Still drawn as today; the CPU (games) reads and writes it. |
 | VDP2 sprite layer | Sprite shader runs at S× over the hi-res display framebuffer. |
-| VDP2 NBG layers | Rendered at native resolution and sampled nearest. |
+| VDP2 NBG layers | Rendered at S× (same slices as the native layer output); zoom and fractional scroll step per hi-res pixel, line effects and mosaic stay on the native grid. |
 | VDP2 RBG layers | Rendered at S× with sub-pixel rotation parameters (`g_hiRBGIn`, t9 in compose). |
 | Compose | Runs at S×; per-line parameters come from native line Y/S. |
 | Output | Composite texture is (W·S)×(H·S); the frontend display textures grow to match. |
