@@ -632,6 +632,7 @@ int main(int argc, char **argv) {
     uint32_t scale = 1, hiresEvery = 300;
     std::vector<std::pair<unsigned, uint32_t>> scaleSwitches;
     bool smoothBackgrounds = false;
+    unsigned dumpFrom = 1, dumpTo = 0, dumpEvery = 1;
     std::string hiresDir;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string a = argv[i], v = argv[i + 1];
@@ -649,6 +650,14 @@ int main(int argc, char **argv) {
             scale = std::max(1, std::stoi(v));
         } else if (a == "--hires") {
             hiresDir = v;
+        } else if (a == "--dump") {
+            // FROM:TO[:EVERY] saves the reference (software) frames in that range to <out>/dump
+            const size_t c1 = v.find(':'), c2 = v.find(':', c1 + 1);
+            dumpFrom = unsigned(std::stoul(v.substr(0, c1)));
+            dumpTo = unsigned(std::stoul(v.substr(c1 + 1, c2 == std::string::npos ? std::string::npos : c2 - c1 - 1)));
+            if (c2 != std::string::npos) {
+                dumpEvery = std::max(1u, unsigned(std::stoul(v.substr(c2 + 1))));
+            }
         } else if (a == "--smooth") {
             smoothBackgrounds = v != "0";
         } else if (a == "--switch-scale") {
@@ -789,6 +798,12 @@ int main(int argc, char **argv) {
             vkCapture.Fetch(testFrame);
         }
 #endif
+        if (refFrame.fresh && g_frameNo >= dumpFrom && g_frameNo <= dumpTo && (g_frameNo - dumpFrom) % dumpEvery == 0) {
+            std::filesystem::create_directories(outDir + "/dump");
+            char base[64];
+            std::snprintf(base, sizeof(base), "/dump/%05u.png", g_frameNo);
+            SaveRGB(outDir + base, refFrame);
+        }
         if (!refFrame.fresh || !testFrame.fresh) {
             continue;
         }
