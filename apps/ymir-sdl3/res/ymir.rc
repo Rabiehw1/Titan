@@ -18,7 +18,7 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName", "Titan and Ymir contributors\0"
-            VALUE "FileDescription", "Titan - A Sega Saturn Emulator, based on Ymir\0"
+            VALUE "FileDescription", "Titan - A Sega Saturn Emulator\0"
             VALUE "FileVersion", Titan_VERSION "\0"
             VALUE "InternalName", "Titan\0"
             VALUE "LegalCopyright", "Copyright (C) 2024-2026 Titan and Ymir contributors\0"

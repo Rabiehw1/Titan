@@ -28,7 +28,7 @@ int main(int argc, char **argv) {
     std::string logsPath;
 
     app::CommandLineOptions progOpts{};
-    cxxopts::Options options("Titan", "Titan - Sega Saturn emulator, based on Ymir");
+    cxxopts::Options options("Titan", "Titan - Sega Saturn emulator");
     options.add_options()("d,disc", "Path to Saturn disc image (.ccd, .chd, .cue, .iso, .mds)",
                           cxxopts::value(progOpts.gameDiscPath));
     options.add_options()("p,profile", "Path to profile directory", cxxopts::value(progOpts.profilePath));

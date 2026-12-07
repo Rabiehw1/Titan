@@ -630,6 +630,7 @@ int main(int argc, char **argv) {
     unsigned frames = 3600, maxShots = 20;
     bool mesh = false, deinterlace = false;
     uint32_t scale = 1, hiresEvery = 300;
+    std::vector<std::pair<unsigned, uint32_t>> scaleSwitches;
     std::string hiresDir;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string a = argv[i], v = argv[i + 1];
@@ -647,6 +648,15 @@ int main(int argc, char **argv) {
             scale = std::max(1, std::stoi(v));
         } else if (a == "--hires") {
             hiresDir = v;
+        } else if (a == "--switch-scale") {
+            // FRAME:SCALE[,FRAME:SCALE...] changes the internal resolution scale while running
+            for (size_t pos = 0; pos < v.size();) {
+                size_t end = v.find(',', pos);
+                const std::string item = v.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
+                const size_t colon = item.find(':');
+                scaleSwitches.emplace_back(std::stoul(item.substr(0, colon)), std::stoul(item.substr(colon + 1)));
+                pos = end == std::string::npos ? v.size() : end + 1;
+            }
         } else if (a == "--hires-every") {
             hiresEvery = std::max(1, std::stoi(v));
         } else if (a == "--mesh") {
@@ -703,7 +713,7 @@ int main(int argc, char **argv) {
 #if YMIR_PLATFORM_HAS_VULKAN
     VulkanCapture vkCapture;
     if (useVK) {
-        if (!vkCapture.Init(vkDevice, scale, error)) {
+        if (!vkCapture.Init(vkDevice, scaleSwitches.empty() ? scale : 5, error)) {
             std::fprintf(stderr, "Vulkan: %s\n", error.c_str());
             return 1;
         }
@@ -724,7 +734,7 @@ int main(int argc, char **argv) {
 #if YMIR_PLATFORM_HAS_DIRECT3D
     D3D12Capture capture;
     if (useHW) {
-        if (!capture.Init(scale, error)) {
+        if (!capture.Init(scaleSwitches.empty() ? scale : 5, error)) {
             std::fprintf(stderr, "Direct3D 12: %s\n", error.c_str());
             return 1;
         }
@@ -755,6 +765,12 @@ int main(int argc, char **argv) {
     for (g_frameNo = 0; g_frameNo < frames; g_frameNo++) {
         refFrame.fresh = testFrame.fresh = false;
         ref->RunFrame();
+        for (auto [frame, newScale] : scaleSwitches) {
+            if (frame == g_frameNo) {
+                std::fprintf(stderr, "frame %u: switching scale to %u\n", frame, newScale);
+                test->VDP.ModifyEnhancements([&](ymir::vdp::config::Enhancements &e) { e.resolutionScale = newScale; });
+            }
+        }
         test->RunFrame();
 #if YMIR_PLATFORM_HAS_DIRECT3D
         if (useHW) {

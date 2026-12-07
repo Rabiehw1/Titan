@@ -64,7 +64,7 @@ endif ()
 # Ymir_VERSION stays the version of Ymir that Titan is based on.
 set(Titan_VERSION "${Ymir_VERSION}" CACHE STRING "Titan version")
 set(Titan_COMMIT "" CACHE STRING "Commit Titan was built from")
-message(STATUS "Titan ${Titan_VERSION}, based on Ymir ${Ymir_VERSION}")
+message(STATUS "Titan ${Titan_VERSION}")
 
 ## Feature flags -- selectively enable in-development features
 ## Template:

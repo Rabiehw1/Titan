@@ -293,7 +293,7 @@ void AboutWindow::DrawAboutTab() {
 #endif
 
     ImGui::PushFont(imguiData->fonts.sansSerif.regular, imguiData->fontSizes.large);
-    ImGui::TextUnformatted("A Sega Saturn emulator, based on Ymir " Ymir_VERSION);
+    ImGui::TextUnformatted("A Sega Saturn emulator");
     ImGui::PopFont();
 
     if (ImGui::Button("Copy version")) {

@@ -205,7 +205,7 @@ App::~App() {
 }
 
 int App::Run(const CommandLineOptions &options) {
-    devlog::info<grp::base>("Titan {} (based on Ymir {})", Titan_VERSION, ymir::version::string);
+    devlog::info<grp::base>("Titan {}", Titan_VERSION);
 
     // Use UTF-8 locale by default on all C runtime functions
     // TODO: adjust this to the user's preferred locale (with ".UTF8" suffix) when i18n is implemented
@@ -1850,6 +1850,10 @@ void App::RunEmulator() {
                     if (vdp.GetRenderer().IsHardwareRenderer()) {
                         util::Event evtDone{false};
                         m_context.EnqueueEvent(events::emu::UseNullVDPRenderer(evtDone));
+                        // The emulator thread only handles events between frames; with video sync it may be waiting
+                        // on this (GUI) thread for its next frame, so release it before blocking or both threads hang
+                        m_emuProcessEvent.Set();
+                        screen.frameRequestEvent.Set();
                         evtDone.Wait();
                     }
 
