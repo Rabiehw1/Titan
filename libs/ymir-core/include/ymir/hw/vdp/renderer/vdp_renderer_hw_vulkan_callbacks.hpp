@@ -45,6 +45,8 @@ using CBVulkanFrameCopyRequestCallback =
 /// @brief Callbacks specific to the Vulkan VDP renderer.
 struct VulkanRendererCallbacks {
     CBVulkanFrameCopyRequestCallback FrameCopyRequest;
+    /// Completes the frame-copy request after queue submission, even if the copy was skipped.
+    util::OptionalCallback<void(bool submitted)> FrameCopySubmitted;
 };
 
 } // namespace ymir::vdp

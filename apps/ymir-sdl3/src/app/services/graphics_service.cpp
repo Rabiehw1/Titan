@@ -54,19 +54,22 @@ void GraphicsService::RegisterHardwareRendererCallbacks(ymir::vdp::VDP &vdp) {
 #endif
 #if YMIR_PLATFORM_HAS_VULKAN
     vdp.SetVulkanFrameCopyRequestCallback(
-        {this, [](vk::Semaphore semaphore, uint64 value, uint32 width, uint32 height, uint32 scale,
-                  void *ctx) -> vk::Image {
-             auto &graphicsService = *static_cast<GraphicsService *>(ctx);
-             SharedContext &sharedCtx = graphicsService.m_context;
-             if (sharedCtx.screen.videoSync) {
-                 sharedCtx.screen.frameReadyEvent.Set();
+        {this, [](vk::Semaphore, uint64, uint32 width, uint32 height, uint32 scale, void *ctx) -> vk::Image {
+             auto &service = *static_cast<GraphicsService *>(ctx);
+             if (auto *graphics = service.GetGraphicsContext().As<VulkanGraphicsContext>()) {
+                 return graphics->ReserveDisplayOutputTexture(width, height, scale);
              }
-             auto *graphicsContext = graphicsService.GetGraphicsContext().As<VulkanGraphicsContext>();
-             if (graphicsContext == nullptr) {
-                 return nullptr;
-             }
-             return graphicsContext->GetNextDisplayOutputTexture(semaphore, value, width, height, scale);
+             return {};
          }});
+    vdp.SetVulkanFrameCopySubmittedCallback({this, [](bool submitted, void *ctx) {
+        auto &service = *static_cast<GraphicsService *>(ctx);
+        if (auto *graphics = service.GetGraphicsContext().As<VulkanGraphicsContext>()) {
+            graphics->CompleteDisplayOutputTexture(submitted);
+        }
+        if (service.m_context.screen.videoSync) {
+            service.m_context.screen.frameReadyEvent.Set();
+        }
+    }});
 #endif
 }
 

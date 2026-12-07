@@ -191,6 +191,13 @@ public:
             m_vulkanRendererCallbacks.FrameCopyRequest = callback;
         }
     }
+
+    void SetVulkanFrameCopySubmittedCallback(util::OptionalCallback<void(bool)> callback) {
+        m_vulkanRendererCallbacks.FrameCopySubmitted = callback;
+        if (auto *renderer = m_renderer->As<VDPRendererType::Vulkan>()) {
+            renderer->HwCallbacks.FrameCopySubmitted = callback;
+        }
+    }
 #endif
 
     /// @brief Retrieves the enhancements configured for this VDP instance.

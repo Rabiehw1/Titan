@@ -24,6 +24,7 @@
 #include <backends/imgui_impl_sdl3.h>
 
 #include <d3d12.h>
+#include <SDL3/SDL_log.h>
 
 #include <fmt/format.h>
 
@@ -31,7 +32,7 @@
 CMRC_DECLARE(ymir_sdl3_shaders);
 
 #include <array>
-#include <atomic>
+#include <mutex>
 #include <deque>
 #include <unordered_map>
 
@@ -199,29 +200,23 @@ struct Direct3D12GraphicsContext::Impl {
     std::deque<TextureToDelete> texturesToDelete;
 
     struct DisplayFrameContext {
-        TextureID textureID;
-        D3D12Resource readbackTexture;
-        void *readbackTexturePtr = nullptr;
-        size_t readbackTextureSize = 0;
-
-        uint32 width;
-        uint32 height;
-        uint32 scale = 1;
-
-        std::atomic<ID3D12Fence *> computeFence; // Compute fence to be waited on
-        std::atomic<UINT64> computeFenceValue;   // Value to wait for
-        std::atomic<UINT64> graphicsFenceValue;  // Graphics fence value on which this frame is being used
-        UINT64 lastComputeFenceValue = 0;
+        TextureID textureID = kInvalidTextureID;
+        ID3D12Resource *resource = nullptr;
+        uint32 width = 0;
+        uint32 height = 0;
+        wil::com_ptr_nothrow<ID3D12Fence> computeFence;
+        UINT64 computeFenceValue = 0;
+        UINT64 graphicsFenceValue = 0;
     };
-    std::array<DisplayFrameContext, kFrameCount + 1> displayFrames;
-
     static constexpr size_t kInvalidFrameIndex = -1;
-
-    // Index of next display frame for the VDP compute renderer to draw into
+    std::mutex displayMutex;
+    std::array<DisplayFrameContext, kFrameCount + 1> displayFrames;
     size_t computeDisplayFrame = 0;
-
-    // Index of the display frame containing the latest rendered graphics
     size_t graphicsDisplayFrame = kInvalidFrameIndex;
+    size_t acquiredDisplayFrame = kInvalidFrameIndex;
+    uint32 displayScale = 0;
+    uint32 requestedDisplayScale = 0;
+    uint32 failedDisplayScale = 0;
 
     // -------------------------------------------------------------------------
 
@@ -373,88 +368,6 @@ struct Direct3D12GraphicsContext::Impl {
             return util::ErrorMessage{"Failed to create operations command list"};
         }
         cmdListOps->SetName(L"[Ymir-GCtx] Operations command list");
-
-        // Create display frame resources
-        for (UINT n = 0; n < kFrameCount + 1; n++) {
-            static constexpr DXGI_FORMAT kFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
-
-            DisplayFrameContext &frameCtx = displayFrames[n];
-
-            // Create the hardware texture
-            const Texture2DSpec spec{
-                .width = ymir::vdp::kMaxResH * kDisplayTextureMaxScale,
-                .height = ymir::vdp::kMaxResV * kDisplayTextureMaxScale,
-                .format = PixelFormat::R8G8B8A8_UNORM,
-                .access = TextureAccess::Static,
-                .filterMode = TextureFilterMode::Nearest,
-                .name = fmt::format("[Ymir-GCtx] Display output #{}", n),
-            };
-            auto textureResult = CreateTexture(spec, true);
-            if (!textureResult) {
-                return util::ErrorMessage{
-                    fmt::format("Failed to create display output #{} texture: {}", n, textureResult.Error().message)};
-            }
-            frameCtx.textureID = texIDMgr.GetNextTextureID();
-            auto [itDispTex, ok] = textures.insert({frameCtx.textureID, textureResult.Value()});
-            assert(ok);
-
-            // Create the readback texture
-            auto builder = frameCtx.readbackTexture.BufferBuilder(itDispTex->second.uploadBufferSize);
-            builder.HeapType(D3D12_HEAP_TYPE_READBACK);
-            builder.InitialState(D3D12_RESOURCE_STATE_COPY_DEST);
-            if (HRESULT hr = builder.BuildCommitted(device); FAILED(hr)) {
-                return util::ErrorMessage{fmt::format(
-                    "Failed to create display output readback texture #{}, error code {:X}", n, (uint32)hr)};
-            }
-            if (HRESULT hr = frameCtx.readbackTexture->Map(0, nullptr, &frameCtx.readbackTexturePtr); FAILED(hr)) {
-                return util::ErrorMessage{
-                    fmt::format("Failed to map display output readback texture #{}, error code {:X}", n, (uint32)hr)};
-            }
-            frameCtx.readbackTextureSize = itDispTex->second.uploadBufferSize;
-            if (!spec.name.empty()) {
-                frameCtx.readbackTexture->SetName(
-                    fmt::format(L"[Ymir-GCtx] Display output readback texture #{}", n).c_str());
-            }
-
-            // Transition hardware texture to COPY_DEST if using enhanced barriers
-            if (auto *enhCmdList = GetCommandListForEnhancedBarriers(cmdListOps)) {
-                D3D12_TEXTURE_BARRIER barrier{
-                    .SyncBefore = D3D12_BARRIER_SYNC_NONE,
-                    .SyncAfter = D3D12_BARRIER_SYNC_NONE,
-                    .AccessBefore = D3D12_BARRIER_ACCESS_NO_ACCESS,
-                    .AccessAfter = D3D12_BARRIER_ACCESS_NO_ACCESS,
-                    .LayoutBefore = D3D12_BARRIER_LAYOUT_COMMON,
-                    .LayoutAfter = D3D12_BARRIER_LAYOUT_COPY_DEST,
-                    .pResource = textures[frameCtx.textureID].resource.GetPointer(),
-                    .Subresources =
-                        {
-                            .IndexOrFirstMipLevel = 0,
-                            .NumMipLevels = 0,
-                            .FirstArraySlice = 0,
-                            .NumArraySlices = 0,
-                            .FirstPlane = 0,
-                            .NumPlanes = 0,
-                        },
-                    .Flags = D3D12_TEXTURE_BARRIER_FLAG_NONE,
-                };
-                const D3D12_BARRIER_GROUP group{
-                    .Type = D3D12_BARRIER_TYPE_TEXTURE,
-                    .NumBarriers = 1,
-                    .pTextureBarriers = &barrier,
-                };
-                enhCmdList->Barrier(1, &group);
-            }
-
-            // These come from the VDP renderer callback
-            frameCtx.computeFence.store(nullptr, std::memory_order_release);
-            frameCtx.computeFenceValue.store(0, std::memory_order_release);
-
-            // This is filled in when requested by the frontend
-            frameCtx.graphicsFenceValue.store(0, std::memory_order_release);
-        }
-
-        computeDisplayFrame = 0;
-        graphicsDisplayFrame = kInvalidFrameIndex;
 
         // Create root signature for texture drawing operations with:
         // [0] descriptor table with one SRV slot for the texture to draw
@@ -723,6 +636,10 @@ struct Direct3D12GraphicsContext::Impl {
     void Shutdown() {
         DeletePendingTextures(true);
         textures.clear();
+        displayFrames = {};
+        requestedDisplayScale = displayScale = failedDisplayScale = 0;
+        graphicsDisplayFrame = acquiredDisplayFrame = kInvalidFrameIndex;
+        computeDisplayFrame = 0;
         for (UINT n = 0; n < kFrameCount; n++) {
             frames[n].renderTarget.Destroy();
             frames[n].cmdAlloc.Destroy();
@@ -960,6 +877,13 @@ struct Direct3D12GraphicsContext::Impl {
 
         if (auto result = MoveToNextFrame(); !result) {
             return util::ErrorMessage{fmt::format("Could not advance frame: {}", result.Error().message)};
+        }
+        {
+            std::unique_lock lock{displayMutex};
+            acquiredDisplayFrame = kInvalidFrameIndex;
+            if (requestedDisplayScale == 0) {
+                UpdateDisplayTextures();
+            }
         }
         if (auto result = BeginFrame(); !result) {
             return util::ErrorMessage{fmt::format("Could not begin frame: {}", result.Error().message)};
@@ -1585,186 +1509,175 @@ struct Direct3D12GraphicsContext::Impl {
         return frames[frameIndex];
     }
 
-    size_t GetDisplayFrameIndexForCompute() {
-        const DisplayFrameContext &currFrameCtx = displayFrames[computeDisplayFrame];
-        if (currFrameCtx.computeFence.load(std::memory_order_acquire) == nullptr) {
-            // Never used by compute - context just initialized
-            return computeDisplayFrame;
+    bool BeginDisplayOps() {
+        // The operations allocator is shared with uploads from the graphics thread.
+        if (FAILED(fenceOps.Signal(cmdQueue, fenceValueOps))) {
+            return false;
+        }
+        fenceOps.Wait(INFINITE, fenceValueOps++);
+        return SUCCEEDED(cmdAllocOps->Reset()) && SUCCEEDED(cmdListOps->Reset(cmdAllocOps.GetPointer(), nullptr));
+    }
+
+    bool FinishDisplayOps() {
+        if (FAILED(cmdListOps->Close())) {
+            return false;
+        }
+        cmdQueue->ExecuteCommandLists(1, cmdListOps.GetAddressOfBase());
+        if (FAILED(fenceOps.Signal(cmdQueue, fenceValueOps))) {
+            return false;
+        }
+        fenceOps.Wait(INFINITE, fenceValueOps++);
+        return true;
+    }
+
+    void TransitionDisplayTexture(D3D12GraphicsCommandList &list, ID3D12Resource *texture,
+                                  D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after,
+                                  D3D12_BARRIER_LAYOUT layoutBefore, D3D12_BARRIER_LAYOUT layoutAfter,
+                                  D3D12_BARRIER_ACCESS accessBefore, D3D12_BARRIER_ACCESS accessAfter) {
+        if (auto *enhanced = GetCommandListForEnhancedBarriers(list)) {
+            const D3D12_TEXTURE_BARRIER barrier{
+                .SyncBefore = D3D12_BARRIER_SYNC_ALL,
+                .SyncAfter = D3D12_BARRIER_SYNC_ALL,
+                .AccessBefore = accessBefore,
+                .AccessAfter = accessAfter,
+                .LayoutBefore = layoutBefore,
+                .LayoutAfter = layoutAfter,
+                .pResource = texture,
+            };
+            const D3D12_BARRIER_GROUP group{
+                .Type = D3D12_BARRIER_TYPE_TEXTURE,
+                .NumBarriers = 1,
+                .pTextureBarriers = &barrier,
+            };
+            enhanced->Barrier(1, &group);
+        } else {
+            const D3D12_RESOURCE_BARRIER barrier{
+                .Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+                .Transition = {texture, 0, before, after},
+            };
+            list->ResourceBarrier(1, &barrier);
+        }
+    }
+
+    void UpdateDisplayTextures() {
+        if (requestedDisplayScale == displayScale ||
+            (failedDisplayScale != 0 && requestedDisplayScale == failedDisplayScale) ||
+            acquiredDisplayFrame != kInvalidFrameIndex) {
+            return;
         }
 
-        // Go to next frame, skipping all frames taken by graphics right now.
-        // Reuse current frame if they're all taken. (This should never happen, but we implement it as a safeguard.)
-        size_t nextFrameIndex = (computeDisplayFrame + 1) % displayFrames.size();
-        while (true) {
-            if (nextFrameIndex == computeDisplayFrame) {
-                // Looped back to current frame
-                break;
+        std::array<DisplayFrameContext, kFrameCount + 1> newFrames{};
+        bool success = true;
+        if (requestedDisplayScale != 0) {
+            const Texture2DSpec spec{
+                .width = ymir::vdp::kMaxResH * requestedDisplayScale,
+                .height = ymir::vdp::kMaxResV * requestedDisplayScale,
+                .format = PixelFormat::R8G8B8A8_UNORM,
+                .access = TextureAccess::Static,
+                .filterMode = TextureFilterMode::Nearest,
+                .name = "[Ymir-GCtx] Hardware display output",
+            };
+            for (auto &frame : newFrames) {
+                auto texture = CreateTexture(spec, true);
+                if (!texture) {
+                    SDL_LogWarn(SDL_LOG_CATEGORY_RENDER, "Could not allocate %ux D3D12 display textures: %s",
+                                requestedDisplayScale, texture.Error().message.c_str());
+                    success = false;
+                    break;
+                }
+                frame.textureID = texIDMgr.GetNextTextureID();
+                frame.resource = texture.Value().resource.GetPointer();
+                textures.emplace(frame.textureID, std::move(texture.Value()));
             }
-            if (fenceFrame.GetCompletedValue() >=
-                displayFrames[nextFrameIndex].graphicsFenceValue.load(std::memory_order_acquire)) {
-                // Not in use by graphics
-                break;
+            if (success && BeginDisplayOps()) {
+                for (const auto &frame : newFrames) {
+                    TransitionDisplayTexture(cmdListOps, frame.resource, D3D12_RESOURCE_STATE_COMMON,
+                                             D3D12_RESOURCE_STATE_COPY_DEST, D3D12_BARRIER_LAYOUT_COMMON,
+                                             D3D12_BARRIER_LAYOUT_COPY_DEST, D3D12_BARRIER_ACCESS_NO_ACCESS,
+                                             D3D12_BARRIER_ACCESS_COPY_DEST);
+                }
+                success = FinishDisplayOps();
+            } else {
+                success = false;
             }
-            nextFrameIndex = (nextFrameIndex + 1) % displayFrames.size();
         }
-        computeDisplayFrame = nextFrameIndex;
-        return computeDisplayFrame;
+        if (success) {
+            // Queue retirement after all compute copies, including slots the UI never displayed.
+            for (const auto &frame : displayFrames) {
+                if (frame.computeFence && FAILED(cmdQueue->Wait(frame.computeFence.get(), frame.computeFenceValue))) {
+                    success = false;
+                    break;
+                }
+            }
+        }
+
+        const auto &retired = success ? displayFrames : newFrames;
+        for (const auto &frame : retired) {
+            if (auto it = textures.find(frame.textureID); it != textures.end()) {
+                SubmitTextureForDeletion(it->second);
+                textures.erase(it);
+            }
+        }
+        if (!success) {
+            failedDisplayScale = requestedDisplayScale;
+            return;
+        }
+
+        displayFrames = std::move(newFrames);
+        displayScale = requestedDisplayScale;
+        computeDisplayFrame = 0;
+        graphicsDisplayFrame = kInvalidFrameIndex;
     }
 
     ID3D12Resource *GetNextDisplayOutputTexture(ID3D12Fence *fence, uint64 fenceValue, uint32 width, uint32 height,
                                                 uint32 scale) {
-        const size_t nextIndex = GetDisplayFrameIndexForCompute();
-        DisplayFrameContext &frameCtx = displayFrames[nextIndex];
-
-        TextureInstance *texture = GetTexture(frameCtx.textureID);
-        if (texture == nullptr) {
-            return nullptr; // Shouldn't happen
+        std::unique_lock lock{displayMutex};
+        if (requestedDisplayScale != scale) {
+            requestedDisplayScale = scale;
+            failedDisplayScale = 0;
         }
-
-        frameCtx.computeFence.store(fence, std::memory_order_release);
-        frameCtx.computeFenceValue.store(fenceValue, std::memory_order_release);
-        frameCtx.width = width;
-        frameCtx.height = height;
-        frameCtx.scale = scale;
-        return texture->resource.GetPointer();
-    }
-
-    size_t GetDisplayFrameIndexForGraphics() {
-        UINT64 maxComputeFenceValue;
-        if (graphicsDisplayFrame == kInvalidFrameIndex) {
-            maxComputeFenceValue = 0;
-        } else {
-            maxComputeFenceValue =
-                displayFrames[graphicsDisplayFrame].computeFenceValue.load(std::memory_order_acquire);
+        if (scale != displayScale) {
+            return nullptr;
         }
-
-        // Scan the whole array for the latest frame completed in the compute context that's ahead of the last frame
-        // returned in the previous iteration
-        for (size_t i = 0; i < displayFrames.size(); ++i) {
-            const DisplayFrameContext &frameCtx = displayFrames[i];
-            if (frameCtx.computeFence.load(std::memory_order_acquire) == nullptr) {
-                // This frame was never assigned to compute, skip it
-                continue;
-            }
-
-            // Check if the frame is newer
-            const UINT64 fenceValue = frameCtx.computeFenceValue.load(std::memory_order_acquire);
-            if (fenceValue > maxComputeFenceValue) {
-                // Update frame index
-                graphicsDisplayFrame = i;
-                maxComputeFenceValue = fenceValue;
+        const UINT64 completed = fenceFrame.GetCompletedValue();
+        for (size_t offset = 1; offset <= displayFrames.size(); ++offset) {
+            const size_t i = (computeDisplayFrame + offset) % displayFrames.size();
+            auto &frame = displayFrames[i];
+            if (i != graphicsDisplayFrame && i != acquiredDisplayFrame && frame.graphicsFenceValue <= completed) {
+                computeDisplayFrame = i;
+                frame.computeFence = fence;
+                frame.computeFenceValue = fenceValue;
+                frame.width = width;
+                frame.height = height;
+                return frame.resource;
             }
         }
-
-        // Compute never rendered a frame
-        if (maxComputeFenceValue == 0) {
-            return displayFrames.size();
-        }
-
-        return graphicsDisplayFrame;
+        return nullptr;
     }
 
     std::optional<DisplayTextureSpec> AcquireCurrentDisplayOutputTexture() {
-        // TODO: return changed flag to allow frontend to redraw the frame only if needed
-
-        // Get latest completed frame index
-        const size_t frameIndex = GetDisplayFrameIndexForGraphics();
-        if (frameIndex >= displayFrames.size()) {
-            // No frames were rendered; bail out
+        std::unique_lock lock{displayMutex};
+        UpdateDisplayTextures();
+        if (requestedDisplayScale == 0 || !displayFrames[computeDisplayFrame].computeFence) {
             return std::nullopt;
         }
-        DisplayFrameContext &frameCtx = displayFrames[frameIndex];
+
+        auto &frameCtx = displayFrames[computeDisplayFrame];
+        if (FAILED(cmdQueue->Wait(frameCtx.computeFence.get(), frameCtx.computeFenceValue))) {
+            return std::nullopt;
+        }
+        acquiredDisplayFrame = graphicsDisplayFrame = computeDisplayFrame;
         frameCtx.graphicsFenceValue = GetCurrentFrameContext().fenceValue;
-
-        TextureInstance *texture = GetTexture(frameCtx.textureID);
-        if (texture == nullptr) {
-            return std::nullopt; // Shouldn't happen
-        }
-
-        const UINT64 computeFenceValue = frameCtx.computeFenceValue.load(std::memory_order_acquire);
-        const bool changed = computeFenceValue != frameCtx.lastComputeFenceValue;
-        frameCtx.lastComputeFenceValue = computeFenceValue;
-
-        // Wait for compute fence
-        assert(frameCtx.computeFence != nullptr);
-        cmdQueue->Wait(frameCtx.computeFence, frameCtx.computeFenceValue);
-
-        // Download texture to readback buffer if changed
-        // TODO: mark dirty, copy on screenshot requests only
-        if (changed) {
-            // Transition texture to copy source
-            if (auto *enhCmdList = GetCommandListForEnhancedBarriers(cmdListFrame)) {
-                D3D12_TEXTURE_BARRIER barrier{
-                    .SyncBefore = D3D12_BARRIER_SYNC_COPY,
-                    .SyncAfter = D3D12_BARRIER_SYNC_COPY,
-                    .AccessBefore = D3D12_BARRIER_ACCESS_COPY_DEST,
-                    .AccessAfter = D3D12_BARRIER_ACCESS_COPY_SOURCE,
-                    .LayoutBefore = D3D12_BARRIER_LAYOUT_COPY_DEST,
-                    .LayoutAfter = D3D12_BARRIER_LAYOUT_COPY_SOURCE,
-                    .pResource = texture->resource.GetPointer(),
-                    .Subresources =
-                        {
-                            .IndexOrFirstMipLevel = 0,
-                            .NumMipLevels = 0,
-                            .FirstArraySlice = 0,
-                            .NumArraySlices = 0,
-                            .FirstPlane = 0,
-                            .NumPlanes = 0,
-                        },
-                    .Flags = D3D12_TEXTURE_BARRIER_FLAG_NONE,
-                };
-                const D3D12_BARRIER_GROUP group{
-                    .Type = D3D12_BARRIER_TYPE_TEXTURE,
-                    .NumBarriers = 1,
-                    .pTextureBarriers = &barrier,
-                };
-                enhCmdList->Barrier(1, &group);
-            } else {
-                D3D12_RESOURCE_BARRIER barrier{
-                    .Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
-                    .Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE,
-                    .Transition =
-                        {
-                            .pResource = texture->resource.GetPointer(),
-                            .Subresource = 0,
-                            .StateBefore = D3D12_RESOURCE_STATE_COPY_DEST,
-                            .StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE,
-                        },
-                };
-                cmdListFrame->ResourceBarrier(1, &barrier);
-            }
-
-            // Copy to readback texture
-            D3D12_TEXTURE_COPY_LOCATION srcLocation{
-                .pResource = texture->resource.GetPointer(),
-                .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                .SubresourceIndex = 0,
-            };
-            D3D12_TEXTURE_COPY_LOCATION dstLocation{
-                .pResource = frameCtx.readbackTexture.GetPointer(),
-                .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                .PlacedFootprint = texture->footprint,
-            };
-            // Only the region holding the display
-            const D3D12_BOX srcBox{
-                .left = 0,
-                .top = 0,
-                .front = 0,
-                .right = frameCtx.width * frameCtx.scale,
-                .bottom = frameCtx.height * frameCtx.scale,
-                .back = 1,
-            };
-            cmdListFrame->CopyTextureRegion(&dstLocation, 0, 0, 0, &srcLocation, &srcBox);
-        }
+        auto *texture = GetTexture(frameCtx.textureID);
 
         // Transition texture to pixel shading
         if (auto *enhCmdList = GetCommandListForEnhancedBarriers(cmdListFrame)) {
             D3D12_TEXTURE_BARRIER barrier{
                 .SyncBefore = D3D12_BARRIER_SYNC_COPY,
                 .SyncAfter = D3D12_BARRIER_SYNC_PIXEL_SHADING,
-                .AccessBefore = changed ? D3D12_BARRIER_ACCESS_COPY_SOURCE : D3D12_BARRIER_ACCESS_COPY_DEST,
+                .AccessBefore = D3D12_BARRIER_ACCESS_COPY_DEST,
                 .AccessAfter = D3D12_BARRIER_ACCESS_COMMON,
-                .LayoutBefore = changed ? D3D12_BARRIER_LAYOUT_COPY_SOURCE : D3D12_BARRIER_LAYOUT_COPY_DEST,
+                .LayoutBefore = D3D12_BARRIER_LAYOUT_COPY_DEST,
                 .LayoutAfter = D3D12_BARRIER_LAYOUT_COMMON,
                 .pResource = texture->resource.GetPointer(),
                 .Subresources =
@@ -1792,7 +1705,7 @@ struct Direct3D12GraphicsContext::Impl {
                     {
                         .pResource = texture->resource.GetPointer(),
                         .Subresource = 0,
-                        .StateBefore = changed ? D3D12_RESOURCE_STATE_COPY_SOURCE : D3D12_RESOURCE_STATE_COPY_DEST,
+                        .StateBefore = D3D12_RESOURCE_STATE_COPY_DEST,
                         .StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                     },
             };
@@ -1803,12 +1716,13 @@ struct Direct3D12GraphicsContext::Impl {
             .id = frameCtx.textureID,
             .width = frameCtx.width,
             .height = frameCtx.height,
-            .scale = frameCtx.scale,
+            .scale = displayScale,
         };
     }
 
     void ReleaseCurrentDisplayOutputTexture() {
-        DisplayFrameContext &frameCtx = displayFrames[graphicsDisplayFrame];
+        std::unique_lock lock{displayMutex};
+        DisplayFrameContext &frameCtx = displayFrames[acquiredDisplayFrame];
 
         TextureInstance *texture = GetTexture(frameCtx.textureID);
         if (texture == nullptr) {
@@ -1861,33 +1775,77 @@ struct Direct3D12GraphicsContext::Impl {
     }
 
     void ResetDisplayOutputTextures() {
-        WaitForGPU();
-
-        for (DisplayFrameContext &frameCtx : displayFrames) {
-            frameCtx.computeFence.store(nullptr, std::memory_order_release);
-            frameCtx.computeFenceValue.store(0, std::memory_order_release);
-            frameCtx.graphicsFenceValue.store(0, std::memory_order_release);
-        }
-        computeDisplayFrame = 0;
+        std::unique_lock lock{displayMutex};
+        requestedDisplayScale = failedDisplayScale = 0;
         graphicsDisplayFrame = kInvalidFrameIndex;
     }
 
     util::ValueResult<size_t> DownloadDisplayOutputTexture(void *buffer, size_t size) {
+        std::unique_lock lock{displayMutex};
         if (graphicsDisplayFrame == kInvalidFrameIndex) {
-            // No frames were copied; nothing to download.
-            // Either we're using the software renderer, or the hardware renderer never rendered a frame.
             return 0;
         }
+        const auto &frame = displayFrames[graphicsDisplayFrame];
+        const auto *texture = GetTexture(frame.textureID);
+        const uint32 width = frame.width * displayScale;
+        const uint32 height = frame.height * displayScale;
+        const size_t rowSize = size_t(width) * sizeof(uint32);
+        const size_t pitch = size_t(ymir::vdp::kMaxResH) * kDisplayTextureMaxScale * sizeof(uint32);
+        if (size < (height - 1) * pitch + rowSize) {
+            return util::ErrorMessage{"D3D12 screenshot buffer is too small"};
+        }
 
-        const DisplayFrameContext &frameCtx = displayFrames[graphicsDisplayFrame];
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = texture->footprint;
+        footprint.Footprint.Width = width;
+        footprint.Footprint.Height = height;
+        footprint.Footprint.RowPitch = (rowSize + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) &
+                                       ~(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
+        D3D12Resource readback;
+        auto builder = readback.BufferBuilder(size_t(footprint.Footprint.RowPitch) * height);
+        builder.HeapType(D3D12_HEAP_TYPE_READBACK);
+        builder.InitialState(D3D12_RESOURCE_STATE_COPY_DEST);
+        if (FAILED(builder.BuildCommitted(device))) {
+            return util::ErrorMessage{"Could not allocate the D3D12 screenshot buffer"};
+        }
 
-        // Wait until the latest frame for which we have a display is fully processed
-        fenceFrame.Wait(INFINITE, frameCtx.graphicsFenceValue);
-
-        // Copy buffer
-        const size_t copySize = std::min(size, frameCtx.readbackTextureSize);
-        memcpy(buffer, frameCtx.readbackTexturePtr, copySize);
-        return copySize;
+        if (FAILED(cmdQueue->Wait(frame.computeFence.get(), frame.computeFenceValue)) || !BeginDisplayOps()) {
+            return util::ErrorMessage{"Could not begin D3D12 screenshot commands"};
+        }
+        TransitionDisplayTexture(cmdListOps, frame.resource, D3D12_RESOURCE_STATE_COPY_DEST,
+                                 D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_BARRIER_LAYOUT_COPY_DEST,
+                                 D3D12_BARRIER_LAYOUT_COPY_SOURCE, D3D12_BARRIER_ACCESS_COPY_DEST,
+                                 D3D12_BARRIER_ACCESS_COPY_SOURCE);
+        const D3D12_TEXTURE_COPY_LOCATION src{
+            .pResource = frame.resource,
+            .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+            .SubresourceIndex = 0,
+        };
+        const D3D12_TEXTURE_COPY_LOCATION dst{
+            .pResource = readback.GetPointer(),
+            .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+            .PlacedFootprint = footprint,
+        };
+        const D3D12_BOX region{0, 0, 0, width, height, 1};
+        cmdListOps->CopyTextureRegion(&dst, 0, 0, 0, &src, &region);
+        TransitionDisplayTexture(cmdListOps, frame.resource, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                                 D3D12_RESOURCE_STATE_COPY_DEST, D3D12_BARRIER_LAYOUT_COPY_SOURCE,
+                                 D3D12_BARRIER_LAYOUT_COPY_DEST, D3D12_BARRIER_ACCESS_COPY_SOURCE,
+                                 D3D12_BARRIER_ACCESS_COPY_DEST);
+        if (!FinishDisplayOps()) {
+            return util::ErrorMessage{"Could not submit the D3D12 screenshot copy"};
+        }
+        void *mapped = nullptr;
+        if (FAILED(readback->Map(0, nullptr, &mapped))) {
+            return util::ErrorMessage{"Could not map the D3D12 screenshot"};
+        }
+        auto *dstBytes = static_cast<uint8 *>(buffer);
+        const auto *srcBytes = static_cast<const uint8 *>(mapped);
+        for (uint32 y = 0; y < height; ++y) {
+            memcpy(dstBytes + y * pitch, srcBytes + size_t(y) * footprint.Footprint.RowPitch, rowSize);
+        }
+        const D3D12_RANGE untouched{0, 0};
+        readback->Unmap(0, &untouched);
+        return size;
     }
 };
 

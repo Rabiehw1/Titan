@@ -158,8 +158,13 @@ EmuEvent SwitchVDPRenderer(bool verbose) {
 
         // Fall back to software renderer if not using GPU acceleration or the hardware renderer failed to initialize
         if (vdp.GetRenderer().GetType() != vdp::VDPRendererType::Software) {
+            if (gfxCtx.GetBackend() == gfx::Backend::Vulkan) {
+                gfxCtx.ResetDisplayOutputTextures();
+            }
             vdp.UseSoftwareRenderer();
-            gfxCtx.ResetDisplayOutputTextures();
+            if (gfxCtx.GetBackend() != gfx::Backend::Vulkan) {
+                gfxCtx.ResetDisplayOutputTextures();
+            }
             notifySuccess("Software renderer initialized successfully");
         }
     });

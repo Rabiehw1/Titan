@@ -2012,6 +2012,8 @@ struct VulkanVDPRenderer::Impl {
             return {};
         }
 
+        const size_t previousImageInitCount = pendingImageInits.size();
+        util::ScopeGuard rollbackImageInits{[&] { pendingImageInits.resize(previousImageInitCount); }};
         const uint32 area = scale * scale;
         if (auto result = CreateRawBuffer(hires.fbram, kVDP1FBRAMSize * 2 * 2 * 2 * area,
                                           {
@@ -2038,9 +2040,6 @@ struct VulkanVDPRenderer::Impl {
             !result) {
             return result;
         }
-        cmdList->FillBuffer(hires.fbram.GetPointer(), 0, VK_WHOLE_SIZE, 0);
-        cmdList->FillBuffer(hires.internalOut.GetPointer(), 0, VK_WHOLE_SIZE, 0);
-        cmdList->FillBuffer(hires.oitHeads.GetPointer(), 0, VK_WHOLE_SIZE, 0xFFFFFFFF);
 
         if (auto result = CreateTexture(vdp2.hiSpriteTexture, Fmt::R8G8B8A8_UINT, kMaxResH * scale, kMaxResV * scale,
                                         2, true,
@@ -2081,6 +2080,11 @@ struct VulkanVDPRenderer::Impl {
             !result) {
             return result;
         }
+        // Only record references to the new resources after every allocation succeeds.
+        rollbackImageInits.Cancel();
+        cmdList->FillBuffer(hires.fbram.GetPointer(), 0, VK_WHOLE_SIZE, 0);
+        cmdList->FillBuffer(hires.internalOut.GetPointer(), 0, VK_WHOLE_SIZE, 0);
+        cmdList->FillBuffer(hires.oitHeads.GetPointer(), 0, VK_WHOLE_SIZE, 0xFFFFFFFF);
         for (vkc::Resource *image : pendingImageInits) {
             cmdList.InitImage(*image);
         }
@@ -4878,8 +4882,10 @@ struct VulkanVDPRenderer::Impl {
             }
         }
 
-        // Close and submit command buffer
-        if (auto result = SubmitCurrent(); !result) {
+        // Publish the frame only after submitting its copy to the shared queue.
+        auto result = SubmitCurrent();
+        hwCallbacks.FrameCopySubmitted(result.HasValue());
+        if (!result) {
             Fail(result.Error().message);
         }
 

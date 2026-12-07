@@ -65,8 +65,8 @@ public:
     /// @param[in] width the display width
     /// @param[in] height the display height
     /// @return the image, in the shader-read layout
-    vk::Image GetNextDisplayOutputTexture(vk::Semaphore semaphore, uint64 value, uint32 width, uint32 height,
-                                          uint32 scale);
+    vk::Image ReserveDisplayOutputTexture(uint32 width, uint32 height, uint32 scale);
+    void CompleteDisplayOutputTexture(bool submitted);
     util::ValueResult<PresentResult> Present() override;
 
 private:
