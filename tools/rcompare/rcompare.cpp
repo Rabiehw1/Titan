@@ -67,7 +67,7 @@ namespace {
 
 struct Frame {
     std::vector<uint32_t> pixels; // R in the low byte (as the software renderer writes them)
-    uint32_t width = 0, height = 0;
+    uint32_t width = 0, height = 0, scale = 1;
     bool fresh = false;
 };
 
@@ -172,8 +172,9 @@ struct D3D12Capture {
     // Set by the renderer's request for the current frame.
     ID3D12Fence *computeFence = nullptr;
     UINT64 computeValue = 0;
-    uint32_t width = 0, height = 0;
+    uint32_t width = 0, height = 0, scale = 1;
     bool requested = false;
+    bool submitted = false;
 
     bool Init(uint32_t scale, std::string &error) {
         if (FAILED(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))) {
@@ -239,18 +240,25 @@ struct D3D12Capture {
         self.computeValue = value;
         self.width = width * scale;
         self.height = height * scale;
+        self.scale = scale;
         self.requested = true;
         return self.target.Get();
     }
 
     // Copies the frame the renderer produced into `out`; waits for the GPU.
+    static void OnSubmitted(bool success, void *ctx) {
+        static_cast<D3D12Capture *>(ctx)->submitted = success;
+    }
+
     bool Fetch(Frame &out) {
-        if (!requested) {
+        const bool ready = requested && submitted;
+        submitted = requested = false;
+        if (!ready) {
             return false;
         }
-        requested = false;
-        alloc->Reset();
-        list->Reset(alloc.Get(), nullptr);
+        if (FAILED(alloc->Reset()) || FAILED(list->Reset(alloc.Get(), nullptr))) {
+            return false;
+        }
         D3D12_RESOURCE_BARRIER b{};
         b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         b.Transition.pResource = target.Get();
@@ -268,15 +276,21 @@ struct D3D12Capture {
         list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
         std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
         list->ResourceBarrier(1, &b);
-        list->Close();
-
-        queue->Wait(computeFence, computeValue); // the renderer's copy into `target`
+        if (FAILED(list->Close()) || FAILED(queue->Wait(computeFence, computeValue))) {
+            return false;
+        }
         ID3D12CommandList *lists[] = {list.Get()};
         queue->ExecuteCommandLists(1, lists);
-        queue->Signal(fence.Get(), ++fenceValue);
-        if (fence->GetCompletedValue() < fenceValue) {
-            fence->SetEventOnCompletion(fenceValue, event);
-            WaitForSingleObject(event, INFINITE);
+        if (FAILED(queue->Signal(fence.Get(), ++fenceValue))) {
+            return false;
+        }
+        if (fence->GetCompletedValue() < fenceValue &&
+            (FAILED(fence->SetEventOnCompletion(fenceValue, event)) ||
+             WaitForSingleObject(event, 5000) != WAIT_OBJECT_0)) {
+            return false;
+        }
+        if (fence->GetCompletedValue() == UINT64_MAX) {
+            return false;
         }
 
         void *data = nullptr;
@@ -286,6 +300,7 @@ struct D3D12Capture {
         }
         out.width = width;
         out.height = height;
+        out.scale = scale;
         out.pixels.resize(size_t(width) * height);
         for (uint32_t y = 0; y < height; y++) {
             std::memcpy(&out.pixels[size_t(y) * width],
@@ -330,8 +345,9 @@ struct VulkanCapture {
 
     vk::Semaphore timeline;
     uint64_t timelineValue = 0;
-    uint32_t width = 0, height = 0;
+    uint32_t width = 0, height = 0, scale = 1;
     bool requested = false;
+    bool submitted = false;
 
     ~VulkanCapture() {
         if (device) {
@@ -497,18 +513,23 @@ struct VulkanCapture {
         };
         cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eTransfer, {}, {}, {},
                             barrier);
-        (void)cmd.end();
-        Submit();
+        if (cmd.end() != vk::Result::eSuccess || !Submit()) {
+            error = "could not initialize the Vulkan capture image";
+            return false;
+        }
         return true;
     }
 
-    void Submit() {
+    bool Submit() {
         {
             std::unique_lock lock{queueMutex};
-            (void)queue.submit(vk::SubmitInfo{.commandBufferCount = 1, .pCommandBuffers = &cmd}, fence);
+            if (queue.submit(vk::SubmitInfo{.commandBufferCount = 1, .pCommandBuffers = &cmd}, fence) !=
+                vk::Result::eSuccess) {
+                return false;
+            }
         }
-        (void)device.waitForFences(fence, VK_TRUE, UINT64_MAX);
-        (void)device.resetFences(fence);
+        return device.waitForFences(fence, VK_TRUE, 5'000'000'000ull) == vk::Result::eSuccess &&
+               device.resetFences(fence) == vk::Result::eSuccess;
     }
 
     ymir::vdp::VulkanRendererDeviceInfo DeviceInfo() {
@@ -527,25 +548,34 @@ struct VulkanCapture {
         self.timelineValue = value;
         self.width = w * scale;
         self.height = h * scale;
+        self.scale = scale;
         self.requested = true;
         return self.target;
     }
 
+    static void OnSubmitted(bool success, void *ctx) {
+        static_cast<VulkanCapture *>(ctx)->submitted = success;
+    }
+
     bool Fetch(Frame &out) {
-        if (!requested) {
+        const bool ready = requested && submitted;
+        submitted = requested = false;
+        if (!ready) {
             return false;
         }
-        requested = false;
         const vk::SemaphoreWaitInfo waitInfo{
             .semaphoreCount = 1,
             .pSemaphores = &timeline,
             .pValues = &timelineValue,
         };
-        if (device.waitSemaphores(waitInfo, UINT64_MAX) != vk::Result::eSuccess) {
+        if (device.waitSemaphores(waitInfo, 5'000'000'000ull) != vk::Result::eSuccess) {
             return false;
         }
-        (void)cmd.reset();
-        (void)cmd.begin(vk::CommandBufferBeginInfo{.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+        if (cmd.reset() != vk::Result::eSuccess ||
+            cmd.begin(vk::CommandBufferBeginInfo{.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}) !=
+                vk::Result::eSuccess) {
+            return false;
+        }
         const vk::BufferImageCopy region{
             .bufferOffset = 0,
             .bufferRowLength = width,
@@ -576,10 +606,12 @@ struct VulkanCapture {
                                        .dstAccessMask = vk::AccessFlagBits::eHostRead};
         cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eHost, {}, toHost, {},
                             {});
-        (void)cmd.end();
-        Submit();
+        if (cmd.end() != vk::Result::eSuccess || !Submit()) {
+            return false;
+        }
         out.width = width;
         out.height = height;
+        out.scale = scale;
         out.pixels.resize(size_t(width) * height);
         std::memcpy(out.pixels.data(), readbackPtr, out.pixels.size() * 4);
         out.fresh = true;
@@ -646,7 +678,7 @@ int main(int argc, char **argv) {
         } else if (a == "--shots") {
             maxShots = unsigned(std::stoul(v));
         } else if (a == "--scale") {
-            scale = std::max(1, std::stoi(v));
+            scale = std::clamp<uint32_t>(std::stoul(v), 1u, ymir::vdp::config::Enhancements::kMaxResolutionScale);
         } else if (a == "--hires") {
             hiresDir = v;
         } else if (a == "--smooth") {
@@ -657,7 +689,13 @@ int main(int argc, char **argv) {
                 size_t end = v.find(',', pos);
                 const std::string item = v.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
                 const size_t colon = item.find(':');
-                scaleSwitches.emplace_back(std::stoul(item.substr(0, colon)), std::stoul(item.substr(colon + 1)));
+                if (colon == std::string::npos) {
+                    std::fprintf(stderr, "invalid scale switch: %s\n", item.c_str());
+                    return 1;
+                }
+                const auto nextScale = std::clamp<uint32_t>(std::stoul(item.substr(colon + 1)), 1u,
+                    ymir::vdp::config::Enhancements::kMaxResolutionScale);
+                scaleSwitches.emplace_back(std::stoul(item.substr(0, colon)), nextScale);
                 pos = end == std::string::npos ? v.size() : end + 1;
             }
         } else if (a == "--hires-every") {
@@ -726,6 +764,7 @@ int main(int argc, char **argv) {
             return 1;
         }
         test->VDP.SetVulkanFrameCopyRequestCallback({&vkCapture, VulkanCapture::OnRequest});
+        test->VDP.SetVulkanFrameCopySubmittedCallback({&vkCapture, VulkanCapture::OnSubmitted});
         test->VDP.ModifyEnhancements([&](ymir::vdp::config::Enhancements &e) { e.resolutionScale = scale;
             e.smoothBackgrounds = smoothBackgrounds;
         });
@@ -749,6 +788,7 @@ int main(int argc, char **argv) {
             return 1;
         }
         test->VDP.SetDirect3D12FrameCopyRequestCallback({&capture, D3D12Capture::OnRequest});
+        test->VDP.SetDirect3D12FrameCopySubmittedCallback({&capture, D3D12Capture::OnSubmitted});
         test->VDP.ModifyEnhancements([&](ymir::vdp::config::Enhancements &e) { e.resolutionScale = scale;
             e.smoothBackgrounds = smoothBackgrounds;
         });
@@ -768,6 +808,7 @@ int main(int argc, char **argv) {
     csv << "frame,width,height,differing_pixels\n";
 
     unsigned compared = 0, differing = 0, shots = 0, firstDiff = ~0u, worstFrame = 0, sizeMismatch = 0;
+    unsigned missing = 0, captureFailures = 0, scaledFrames = 0;
     uint64_t worstCount = 0;
     for (g_frameNo = 0; g_frameNo < frames; g_frameNo++) {
         refFrame.fresh = testFrame.fresh = false;
@@ -781,17 +822,30 @@ int main(int argc, char **argv) {
         test->RunFrame();
 #if YMIR_PLATFORM_HAS_DIRECT3D
         if (useHW) {
-            capture.Fetch(testFrame);
+            if (capture.requested && !capture.Fetch(testFrame)) {
+                ++captureFailures;
+                break;
+            }
         }
 #endif
 #if YMIR_PLATFORM_HAS_VULKAN
         if (useVK) {
-            vkCapture.Fetch(testFrame);
+            if (vkCapture.requested && !vkCapture.Fetch(testFrame)) {
+                ++captureFailures;
+                break;
+            }
         }
 #endif
+        if (auto *renderer = test->VDP.GetRenderer().AsHardwareRenderer(); renderer && renderer->HasFailed()) {
+            ++captureFailures;
+            break;
+        }
         if (!refFrame.fresh || !testFrame.fresh) {
+            missing += refFrame.fresh != testFrame.fresh;
             continue;
         }
+        const uint32_t scale = testFrame.scale;
+        scaledFrames += scale > 1;
         if (scale > 1 && testFrame.width == refFrame.width * scale && testFrame.height == refFrame.height * scale) {
             if (!hiresDir.empty() && g_frameNo % hiresEvery == 0) {
                 char base[64];
@@ -854,13 +908,17 @@ int main(int argc, char **argv) {
     std::snprintf(text, sizeof(text),
                   "disc: %s\nrenderer under test: %s\nframes run: %u\nframes compared: %u\n"
                   "frames differing: %u\nsize mismatches: %u\nfirst differing frame: %s\n"
-                  "worst frame: %u (%llu pixels)\npictures saved: %u\n",
+                  "worst frame: %u (%llu pixels)\npictures saved: %u\n"
+                  "scaled frames: %u\nmissing frames: %u\ncapture failures: %u\n",
                   discPath.c_str(), useHW ? "Direct3D 12" : useVK ? "Vulkan" : "software (self-check)", frames, compared, differing,
                   sizeMismatch, firstDiff == ~0u ? "none" : std::to_string(firstDiff).c_str(), worstFrame,
-                  (unsigned long long)worstCount, shots);
+                  (unsigned long long)worstCount, shots, scaledFrames, missing, captureFailures);
     report << text;
     std::fputs(text, stdout);
     // Drop the GPU renderer while its device still exists
     test->VDP.UseNullRenderer();
+    if (compared == 0 || missing != 0 || captureFailures != 0) {
+        return 1;
+    }
     return differing == 0 ? 0 : 2;
 }

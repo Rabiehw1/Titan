@@ -159,6 +159,9 @@ public:
     /// references.
     virtual void ResetDisplayOutputTextures() = 0;
 
+    /// @brief Scale the graphics thread could not allocate for hardware display output, or zero.
+    virtual uint32 GetFailedDisplayScale() { return 0; }
+
     /// @brief Downloads the latest display output texture into the given buffer.
     /// The texture is 704x512 with R8G8B8A8_UNORM pixels.
     /// @param[in] buffer the buffer to copy the frame into

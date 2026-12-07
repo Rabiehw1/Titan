@@ -58,9 +58,23 @@ public:
     /// @brief Waits for the fence to be signaled using the given value.
     /// @param[in] timeout maximum time to wait for the signal (in milliseconds)
     /// @param[in] value the fence value
-    void Wait(DWORD timeout, UINT64 value) const {
-        HANDLE hEvent = SetupWait(value);
-        ::WaitForSingleObject(hEvent, timeout);
+    bool Wait(DWORD timeout, UINT64 value) const {
+        const UINT64 completed = GetCompletedValue();
+        if (completed == UINT64_MAX) {
+            return false;
+        }
+        if (completed >= value) {
+            return true;
+        }
+        HANDLE event = m_waitEvent.get();
+        if (!event || FAILED(m_object->SetEventOnCompletion(value, event))) {
+            return false;
+        }
+        if (::WaitForSingleObject(event, timeout) != WAIT_OBJECT_0) {
+            return false;
+        }
+        const UINT64 finalValue = GetCompletedValue();
+        return finalValue != UINT64_MAX && finalValue >= value;
     }
 
     /// @brief Get the last completed value.

@@ -976,6 +976,19 @@ void App::RunEmulator() {
         if (videoSettings.useHardwareAcceleration) {
             gfx::IGraphicsContext &gfxCtx = m_graphicsService.GetGraphicsContext();
             const std::optional<gfx::DisplayTextureSpec> hwFbTexture = gfxCtx.AcquireCurrentDisplayOutputTexture();
+            const uint32 failedScale = gfxCtx.GetFailedDisplayScale();
+            if (failedScale == 1 || (failedScale > 1 && failedScale == videoSettings.enhancements.resolutionScale.Get())) {
+                if (failedScale > 1) {
+                    videoSettings.enhancements.resolutionScale = failedScale - 1;
+                    m_context.DisplayMessage(fmt::format("Could not allocate {}× display textures. Trying {}×.",
+                                                         failedScale, failedScale - 1));
+                } else {
+                    videoSettings.useHardwareAcceleration = false;
+                    m_context.EnqueueEvent(events::emu::SwitchVDPRenderer(false));
+                    m_context.DisplayMessage("Could not allocate GPU display textures. Switched to software rendering.");
+                }
+                m_settings.MakeDirty();
+            }
             if (hwFbTexture) {
                 screen.SetResolution(hwFbTexture->width, hwFbTexture->height);
                 screen.hwScale = hwFbTexture->scale;
