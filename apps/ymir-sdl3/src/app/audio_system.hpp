@@ -1,5 +1,6 @@
 #pragma once
 
+#include <vector>
 #include <ymir/core/types.hpp>
 
 #include <ymir/util/event.hpp>
@@ -28,6 +29,25 @@ public:
     bool GetAudioStreamFormat(int *sampleRate, SDL_AudioFormat *format, int *channels);
 
     void ReceiveSample(sint16 left, sint16 right);
+
+    /// @brief Starts collecting the samples of one frame instead of playing them. Used while rewinding.
+    void BeginReversedFrame() {
+        m_reverseChunk.clear();
+        m_collectReversed = true;
+    }
+
+    /// @brief Plays the samples collected since BeginReversedFrame() backwards.
+    ///
+    /// Rewinding loads the state before each earlier frame and runs that frame forward, so playing each frame's
+    /// audio as produced repeats short forward snippets that jump at every frame (the stutter). Played backwards,
+    /// consecutive rewound frames join seamlessly into the game's audio running in reverse.
+    void EndReversedFrame() {
+        m_collectReversed = false;
+        for (auto it = m_reverseChunk.rbegin(); it != m_reverseChunk.rend(); ++it) {
+            PushSample(it->left, it->right);
+        }
+        m_reverseChunk.clear();
+    }
 
     void Snapshot(std::span<Sample, 2048> out) const {
         const uint32 readPos = m_readPos.load(std::memory_order_relaxed);
@@ -101,6 +121,12 @@ private:
     bool m_mute = false;
 
     void UpdateGain();
+
+    void PushSample(sint16 left, sint16 right);
+
+    // Samples of the frame being rewound; only touched by the emulator thread
+    bool m_collectReversed = false;
+    std::vector<Sample> m_reverseChunk;
 
     void ProcessAudioCallback(SDL_AudioStream *stream, int additional_amount, int total_amount);
 };

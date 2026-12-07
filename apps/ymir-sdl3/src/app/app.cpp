@@ -3693,7 +3693,15 @@ void App::EmulatorThread() {
             }
 
             if (doRunFrame) [[likely]] {
+                // While rewinding, play each frame's audio backwards so the rewound frames join up (#15)
+                const bool reverseAudio = rewindEnabled && m_context.rewinding;
+                if (reverseAudio) {
+                    m_context.audioSystem.BeginReversedFrame();
+                }
                 m_context.saturn.instance->RunFrame();
+                if (reverseAudio) {
+                    m_context.audioSystem.EndReversedFrame();
+                }
                 session::Watch(*m_context.saturn.instance);
 
                 // A GPU renderer that hit an unrecoverable error (lost device, failed submission) hands over to the

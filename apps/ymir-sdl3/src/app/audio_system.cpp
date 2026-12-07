@@ -74,6 +74,14 @@ bool AudioSystem::GetAudioStreamFormat(int *sampleRate, SDL_AudioFormat *format,
 }
 
 void AudioSystem::ReceiveSample(sint16 left, sint16 right) {
+    if (m_collectReversed) {
+        m_reverseChunk.push_back({left, right});
+        return;
+    }
+    PushSample(left, right);
+}
+
+void AudioSystem::PushSample(sint16 left, sint16 right) {
     // If we're doing audio sync, wait until the buffer is no longer full.
     // Otherwise, simply overrun the buffer.
     while (m_sync && !m_silent) {
