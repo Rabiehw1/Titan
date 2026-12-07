@@ -19,7 +19,7 @@ cbuffer CommonRenderParamsBuffer : register(b0) {
 
 StructuredBuffer<LayerRenderParams> g_layerRenderParams : register(t1);
 ByteAddressBuffer g_vram : register(t2);
-Buffer<uint4> g_cramColor : register(t3);
+VK_IMAGE_FORMAT("rgba8ui") Buffer<uint4> g_cramColor : register(t3);
 ByteAddressBuffer g_cramRotCoeff : register(t4);
 StructuredBuffer<RotParamBase> g_rotParamBases : register(t5);
 Texture2DArray<uint> g_spriteAttrsIn : register(t6);
@@ -1320,7 +1320,7 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     if (kScale > 1) {
         // Hi-res background layers: id.xy are hi-res pixels, id.z selects NBG0-3 (0-3) or RBG0/1 (4-5), the same
         // slices as the native layer output
-        if (id.z >= 6) {
+        if (id.z >= 6 || (id.z <= 3 && BitTest(g_commonParams.enhancements, 2))) {
             return;
         }
         const uint2 hiCoord = uint2(id.x, id.y + g_commonParams.startY * kScale);

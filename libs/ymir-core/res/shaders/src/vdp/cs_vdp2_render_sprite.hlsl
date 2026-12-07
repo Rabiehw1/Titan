@@ -19,7 +19,7 @@ cbuffer CommonRenderParamsBuffer : register(b0) {
 
 StructuredBuffer<LayerRenderParams> g_layerRenderParams : register(t1);
 ByteAddressBuffer g_vram : register(t2);
-Buffer<uint4> g_cramColor : register(t3);
+VK_IMAGE_FORMAT("rgba8ui") Buffer<uint4> g_cramColor : register(t3);
 StructuredBuffer<RotParamBase> g_rotParamBases : register(t4);
 ByteAddressBuffer g_spriteFB : register(t5);
 

@@ -222,6 +222,8 @@ struct Direct3D12GraphicsContext::Impl {
     uint32 displayScale = 0;
     uint32 requestedDisplayScale = 0;
     uint32 failedDisplayScale = 0;
+    uint32 displayWidth = 0, displayHeight = 0;
+    uint32 requestedDisplayWidth = 0, requestedDisplayHeight = 0;
 
     // -------------------------------------------------------------------------
 
@@ -1518,7 +1520,9 @@ struct Direct3D12GraphicsContext::Impl {
         if (FAILED(fenceOps.Signal(cmdQueue, fenceValueOps))) {
             return false;
         }
-        fenceOps.Wait(INFINITE, fenceValueOps++);
+        if (!fenceOps.Wait(5000, fenceValueOps++)) {
+            return false;
+        }
         return SUCCEEDED(cmdAllocOps->Reset()) && SUCCEEDED(cmdListOps->Reset(cmdAllocOps.GetPointer(), nullptr));
     }
 
@@ -1530,8 +1534,7 @@ struct Direct3D12GraphicsContext::Impl {
         if (FAILED(fenceOps.Signal(cmdQueue, fenceValueOps))) {
             return false;
         }
-        fenceOps.Wait(INFINITE, fenceValueOps++);
-        return true;
+        return fenceOps.Wait(5000, fenceValueOps++);
     }
 
     void TransitionDisplayTexture(D3D12GraphicsCommandList &list, ID3D12Resource *texture,
@@ -1566,7 +1569,8 @@ struct Direct3D12GraphicsContext::Impl {
     }
 
     void UpdateDisplayTextures() {
-        if (requestedDisplayScale == displayScale ||
+        if ((requestedDisplayScale == displayScale && requestedDisplayWidth <= displayWidth &&
+             requestedDisplayHeight <= displayHeight) ||
             (failedDisplayScale != 0 && requestedDisplayScale == failedDisplayScale) ||
             acquiredDisplayFrame != kInvalidFrameIndex || pendingDisplayFrame != kInvalidFrameIndex) {
             return;
@@ -1576,8 +1580,8 @@ struct Direct3D12GraphicsContext::Impl {
         bool success = true;
         if (requestedDisplayScale != 0) {
             const Texture2DSpec spec{
-                .width = ymir::vdp::kMaxResH * requestedDisplayScale,
-                .height = ymir::vdp::kMaxResV * requestedDisplayScale,
+                .width = requestedDisplayWidth * requestedDisplayScale,
+                .height = requestedDisplayHeight * requestedDisplayScale,
                 .format = PixelFormat::R8G8B8A8_UNORM,
                 .access = TextureAccess::Static,
                 .filterMode = TextureFilterMode::Nearest,
@@ -1633,6 +1637,8 @@ struct Direct3D12GraphicsContext::Impl {
 
         displayFrames = std::move(newFrames);
         displayScale = requestedDisplayScale;
+        displayWidth = requestedDisplayWidth;
+        displayHeight = requestedDisplayHeight;
         computeDisplayFrame = kInvalidFrameIndex;
         graphicsDisplayFrame = kInvalidFrameIndex;
     }
@@ -1640,11 +1646,22 @@ struct Direct3D12GraphicsContext::Impl {
     ID3D12Resource *GetNextDisplayOutputTexture(ID3D12Fence *fence, uint64 fenceValue, uint32 width, uint32 height,
                                                 uint32 scale) {
         std::unique_lock lock{displayMutex};
+        // Native copies may include the full framebuffer. Scaled copies contain only the active raster.
+        const uint32 poolWidth = scale == 1 || width > ymir::vdp::kMaxResH / 2 ?
+                                 ymir::vdp::kMaxResH : ymir::vdp::kMaxResH / 2;
+        const uint32 poolHeight = scale == 1 || height > ymir::vdp::kMaxResV / 2 ?
+                                  ymir::vdp::kMaxResV : ymir::vdp::kMaxResV / 2;
         if (requestedDisplayScale != scale) {
             requestedDisplayScale = scale;
+            requestedDisplayWidth = poolWidth;
+            requestedDisplayHeight = poolHeight;
             failedDisplayScale = 0;
+        } else {
+            requestedDisplayWidth = std::max(requestedDisplayWidth, poolWidth);
+            requestedDisplayHeight = std::max(requestedDisplayHeight, poolHeight);
         }
-        if (scale != displayScale || pendingDisplayFrame != kInvalidFrameIndex) {
+        if (displayScale != scale || width > displayWidth || height > displayHeight ||
+            pendingDisplayFrame != kInvalidFrameIndex) {
             return nullptr;
         }
         const UINT64 completed = fenceFrame.GetCompletedValue();
@@ -1803,6 +1820,7 @@ struct Direct3D12GraphicsContext::Impl {
     void ResetDisplayOutputTextures() {
         std::unique_lock lock{displayMutex};
         requestedDisplayScale = failedDisplayScale = 0;
+        requestedDisplayWidth = requestedDisplayHeight = 0;
         graphicsDisplayFrame = computeDisplayFrame = pendingDisplayFrame = kInvalidFrameIndex;
     }
 
@@ -2031,6 +2049,11 @@ std::optional<DisplayTextureSpec> Direct3D12GraphicsContext::AcquireCurrentDispl
 
 void Direct3D12GraphicsContext::ReleaseCurrentDisplayOutputTexture() {
     m_impl->ReleaseCurrentDisplayOutputTexture();
+}
+
+uint32 Direct3D12GraphicsContext::GetFailedDisplayScale() {
+    std::unique_lock lock{m_impl->displayMutex};
+    return m_impl->failedDisplayScale;
 }
 
 void Direct3D12GraphicsContext::ResetDisplayOutputTextures() {

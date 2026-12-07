@@ -899,8 +899,7 @@ struct Direct3D12VDPRenderer::Impl {
             return signalValue;
         }
 
-        util::VoidResult<> MoveToNextFrame(D3D12Fence &fence, D3D12CommandQueue &cmdQueue) {
-            IncrementFence(fence, cmdQueue);
+        util::VoidResult<> MoveToNextFrame(D3D12Fence &fence) {
 
             // Update the frame index
             ++frameIndex;
@@ -910,8 +909,8 @@ struct Direct3D12VDPRenderer::Impl {
 
             // Wait for next frame
             FrameContext &nextFrame = GetCurrentFrame();
-            if (fence->GetCompletedValue() < nextFrame.signaledValue) {
-                fence.Wait(INFINITE, nextFrame.signaledValue);
+            if (!fence.Wait(5000, nextFrame.signaledValue)) {
+                return util::ErrorMessage{"D3D12 frame retirement wait failed"};
             }
 
             // Reset frame
@@ -941,7 +940,9 @@ struct Direct3D12VDPRenderer::Impl {
             }
 
             // Wait until the fence has been processed
-            fence.Wait(INFINITE, signalValue);
+            if (!fence.Wait(5000, signalValue)) {
+                return util::ErrorMessage{"D3D12 queue drain failed"};
+            }
 
             // Increment the fence value for the current frame
             currFenceValue = signalValue;
@@ -949,10 +950,8 @@ struct Direct3D12VDPRenderer::Impl {
             return {};
         }
 
-        void WaitForLatestFrame(D3D12Fence &fence, D3D12CommandQueue &cmdQueue) {
-            if (fence.GetCompletedValue() < currFenceValue) {
-                fence.Wait(INFINITE, currFenceValue);
-            }
+        bool WaitForLatestFrame(D3D12Fence &fence) {
+            return fence.Wait(5000, currFenceValue);
         }
 
         FrameContext &operator[](size_t index) {
@@ -2144,7 +2143,9 @@ struct Direct3D12VDPRenderer::Impl {
     }
 
     void Shutdown() {
-        frames.WaitForGPU(computeFence, cmdQueue);
+        if (computeFence.IsValid() && cmdQueue.IsValid()) {
+            (void)frames.WaitForGPU(computeFence, cmdQueue);
+        }
     }
 
     util::ValueResult<std::vector<char>> LoadShader(const char *path) {
@@ -2196,7 +2197,10 @@ struct Direct3D12VDPRenderer::Impl {
         if (!uploadBuffer.Allocate(size, alignment, computeFence.GetCompletedValue(), outAlloc)) {
             // Block until next fence completes and retry
             const UINT64 waitValue = uploadBuffer.FindFenceValueForAllocation(size, alignment);
-            computeFence.Wait(INFINITE, waitValue);
+            if (!computeFence.Wait(5000, waitValue)) {
+                Fail("D3D12 upload wait failed");
+                return util::ErrorMessage{"D3D12 upload wait failed"};
+            }
 
             // At this point, we really should be able to allocate the buffer
             if (!uploadBuffer.Allocate(size, alignment, computeFence->GetCompletedValue(), outAlloc)) {
@@ -2205,7 +2209,10 @@ struct Direct3D12VDPRenderer::Impl {
                 // far runs in order, and bindings are set again before each dispatch.
                 if (auto submitted = SubmitCommandList()) {
                     uploadBuffer.EndFrame(submitted.Value());
-                    computeFence.Wait(INFINITE, submitted.Value());
+                    if (!computeFence.Wait(5000, submitted.Value())) {
+                        Fail("D3D12 upload wait failed");
+                        return util::ErrorMessage{"D3D12 upload wait failed"};
+                    }
                     if (uploadBuffer.Allocate(size, alignment, computeFence->GetCompletedValue(), outAlloc)) {
                         devlog::debug<grp::dx12_base>("Upload buffer was full; submitted pending work early");
                         return {};
@@ -2288,8 +2295,10 @@ struct Direct3D12VDPRenderer::Impl {
         // The buffers may be in use by recorded or in-flight work
         if (hires.scale > 1) {
             barrierTracker.Flush(cmdList);
-            (void)SubmitCommandList();
-            frames.WaitForLatestFrame(computeFence, cmdQueue);
+            if (!SubmitCommandList() || !frames.WaitForLatestFrame(computeFence)) {
+                Fail("could not finish work before resizing D3D12 resources");
+                return util::ErrorMessage{"D3D12 resolution change could not finish pending GPU work"};
+            }
         }
         HiResReleaseBuffer(hires.fbram);
         HiResReleaseBuffer(hires.internalOut);
@@ -2812,7 +2821,10 @@ struct Direct3D12VDPRenderer::Impl {
         }
 
         // Wait for it to complete
-        computeFence.Wait(INFINITE, result.Value());
+        if (!computeFence.Wait(5000, result.Value())) {
+            Fail("D3D12 framebuffer readback wait failed");
+            return;
+        }
 
         // Copy the downloaded framebuffer
         const uint8 fb = vdp1.fbramReadbackFB;
@@ -2842,7 +2854,10 @@ struct Direct3D12VDPRenderer::Impl {
             devlog::warn<grp::dx12_base>("Failed to submit command list: {}", result.Error().message);
             return nullptr;
         }
-        computeFence.Wait(INFINITE, result.Value());
+        if (!computeFence.Wait(5000, result.Value())) {
+            Fail("D3D12 framebuffer readback wait failed");
+            return nullptr;
+        }
         return static_cast<const uint8 *>(vdp1.fbramDownloadBufferPtr);
     }
 
@@ -5377,6 +5392,9 @@ struct Direct3D12VDPRenderer::Impl {
     }
 
     void VDP2EndFrame() {
+        if (failed.load(std::memory_order_acquire)) {
+            return;
+        }
         const uint32 vShift = vdpState.regs2.TVMD.IsInterlaced() ? 1u : 0u;
         const uint32 vres = VRes >> vShift;
         VDP2RenderLayerLines(vres - 1);
@@ -5453,27 +5471,41 @@ struct Direct3D12VDPRenderer::Impl {
             }
         }
 
-        // Close and submit command list
-        cmdList->Close();
-        cmdQueue->ExecuteCommandLists(1, cmdList.GetAddressOfBase());
-
-        // A lost device (driver reset, GPU hang) makes every later frame fail
-        const HRESULT removedReason = device->GetDeviceRemovedReason();
-        if (FAILED(removedReason)) {
-            Fail(fmt::format("device removed, reason {:X}", static_cast<uint32>(removedReason)));
+        auto result = SubmitCurrent();
+        hwCallbacks.FrameCopySubmitted(result.HasValue());
+        if (!result) {
+            Fail(result.Error().message);
+            return;
         }
+        uploadBuffer.EndFrame(result.Value());
+        if (auto next = frames.MoveToNextFrame(computeFence); !next) {
+            Fail(next.Error().message);
+            return;
+        }
+        ResetCommandList();
+    }
 
-        // Advance frame; this signals the fence value handed to the frontend with the copy request
-        uploadBuffer.EndFrame(frames.GetNextFenceValue());
-        frames.MoveToNextFrame(computeFence, cmdQueue);
+    util::ValueResult<UINT64> SubmitCurrent() {
+        if (failed.load(std::memory_order_acquire)) {
+            return util::ErrorMessage{"D3D12 renderer has already failed"};
+        }
+        if (FAILED(cmdList->Close())) {
+            return util::ErrorMessage{"Could not close D3D12 renderer commands"};
+        }
+        cmdQueue->ExecuteCommandLists(1, cmdList.GetAddressOfBase());
+        if (FAILED(device->GetDeviceRemovedReason())) {
+            return util::ErrorMessage{"D3D12 device removed during submission"};
+        }
+        return frames.IncrementFence(computeFence, cmdQueue);
+    }
 
-        // Publish the frame only after its copy and fence signal are on the queue
-        hwCallbacks.FrameCopySubmitted(SUCCEEDED(removedReason));
-
-        // Setup command list
-        FrameContext &nextFrame = frames.GetCurrentFrame();
+    void ResetCommandList() {
+        FrameContext &frame = frames.GetCurrentFrame();
+        if (FAILED(cmdList->Reset(frame.cmdAlloc.GetPointer(), nullptr))) {
+            Fail("could not reset D3D12 renderer commands");
+            return;
+        }
         ID3D12DescriptorHeap *heaps[] = {resourceHeap.GetPointer()};
-        cmdList->Reset(nextFrame.cmdAlloc.GetPointer(), nullptr);
         cmdList->SetDescriptorHeaps(std::size(heaps), heaps);
     }
 
@@ -5481,22 +5513,12 @@ struct Direct3D12VDPRenderer::Impl {
     /// Signals and increments the compute fence without advancing the frame.
     /// @return the signaled fence value or an error message
     util::ValueResult<UINT64> SubmitCommandList() {
-        // Close and submit command list
-        cmdList->Close();
-        cmdQueue->ExecuteCommandLists(1, cmdList.GetAddressOfBase());
-
-        // Advance the fence
-        auto result = frames.IncrementFence(computeFence, cmdQueue);
+        auto result = SubmitCurrent();
         if (!result) {
             Fail(result.Error().message);
+            return result;
         }
-
-        // Setup command list
-        FrameContext &currFrame = frames.GetCurrentFrame();
-        ID3D12DescriptorHeap *heaps[] = {resourceHeap.GetPointer()};
-        cmdList->Reset(currFrame.cmdAlloc.GetPointer(), nullptr);
-        cmdList->SetDescriptorHeaps(std::size(heaps), heaps);
-
+        ResetCommandList();
         return result;
     }
 };

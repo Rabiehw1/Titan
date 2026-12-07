@@ -18,7 +18,7 @@ cbuffer CommonRenderParams : register(b0) {
 
 StructuredBuffer<ComposeParams> g_composeParams : register(t1);
 Texture2DArray<uint4> g_layerIn : register(t2);
-Buffer<uint4> g_lnclBackIn : register(t3);
+VK_IMAGE_FORMAT("rgba8ui") Buffer<uint4> g_lnclBackIn : register(t3);
 Texture2DArray<uint4> g_rbgLineColorIn : register(t4);
 Texture2DArray<uint> g_spriteAttrsIn : register(t5);
 Texture2D<uint> g_colorCalcWindowIn : register(t6);
@@ -436,8 +436,17 @@ uint3 Compose(uint2 basePos) {
 
             // Set layer 1 output to the color gradation screen where the designated screen is the topmost two layers
             if (layerStack[0] == colorGradLayer || layerStack[1] == colorGradLayer) {
-                const uint3 input2 = GetLayerOutput(colorGradLayer, uint2(max(int(pos.x) - 2, 0), pos.y)).rgb;
-                const uint3 input1 = GetLayerOutput(colorGradLayer, uint2(max(int(pos.x) - 1, 0), pos.y)).rgb;
+                const uint currentHiX = g_hiPos.x;
+                const int x = int(pos.x);
+                if (kScale > 1) {
+                    g_hiPos.x = currentHiX - min(pos.x, 2u) * kScale;
+                }
+                const uint3 input2 = GetLayerOutput(colorGradLayer, uint2(max(x - 2, 0), pos.y)).rgb;
+                if (kScale > 1) {
+                    g_hiPos.x = currentHiX - min(pos.x, 1u) * kScale;
+                }
+                const uint3 input1 = GetLayerOutput(colorGradLayer, uint2(max(x - 1, 0), pos.y)).rgb;
+                g_hiPos.x = currentHiX;
                 const uint3 input0 = GetLayerOutput(colorGradLayer, pos).rgb;
                 layerStack[1] = colorGradLayer;
                 layer1Pixel = (((input2 + input1) >> 1u) + input0) >> 1u;

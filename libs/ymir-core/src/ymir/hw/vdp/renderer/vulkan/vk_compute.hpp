@@ -490,6 +490,7 @@ public:
         m_ring = ring;
         m_pendingWork = false;
         m_lastWasCopy = false;
+        m_copyCount = 0;
         m_pso = nullptr;
         m_rootSig = nullptr;
         m_table = nullptr;
@@ -541,11 +542,24 @@ public:
                                  vk::PipelineStageFlagBits::eHost,
                              {}, barrier, {}, {});
         m_pendingWork = false;
+        m_copyCount = 0;
     }
 
     void CopyBufferRegion(Resource *dst, uint64 dstOffset, Resource *src, uint64 srcOffset, uint64 size) {
-        // Consecutive copies are to distinct regions (uploads of dirty chunks); anything else is ordered by a barrier
+        // Dirty chunks can run together, but a later upload may rewrite a queued destination range.
         BeforeOp(true);
+        const bool overlap = std::any_of(m_copies.begin(), m_copies.begin() + m_copyCount,
+            [&](const CopyRange &copy) {
+                return copy.buffer == dst->buffer && copy.start < dstOffset + size && dstOffset < copy.end;
+            });
+        if (overlap || m_copyCount == m_copies.size()) {
+            const vk::MemoryBarrier barrier{.srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+                                           .dstAccessMask = vk::AccessFlagBits::eTransferWrite};
+            m_cb.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eTransfer,
+                                 {}, barrier, {}, {});
+            m_copyCount = 0;
+        }
+        m_copies[m_copyCount++] = {dst->buffer, dstOffset, dstOffset + size};
         const vk::BufferCopy region{.srcOffset = srcOffset, .dstOffset = dstOffset, .size = size};
         m_cb.copyBuffer(src->buffer, dst->buffer, region);
         m_pendingWork = true;
@@ -711,6 +725,12 @@ private:
     vk::Pipeline m_boundPipeline;
     bool m_pendingWork = false;
     bool m_lastWasCopy = false;
+    struct CopyRange {
+        vk::Buffer buffer;
+        uint64 start, end;
+    };
+    std::array<CopyRange, 32> m_copies{};
+    size_t m_copyCount = 0;
     alignas(16) std::array<uint8, 1024> m_constants{};
 };
 

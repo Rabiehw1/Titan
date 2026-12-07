@@ -161,6 +161,8 @@ struct VulkanGraphicsContext::Impl {
     uint32 requestedDisplayScale = 0;
     uint32 displayScale = 0;
     uint32 failedDisplayScale = 0;
+    uint32 displayWidth = 0, displayHeight = 0;
+    uint32 requestedDisplayWidth = 0, requestedDisplayHeight = 0;
 
     // Timeline tick-value of the current submit that is being worked on
     uint64 mainSemaphoreTick = 1;
@@ -2041,7 +2043,8 @@ struct VulkanGraphicsContext::Impl {
     // Runs on the graphics thread with displayMutex held. Deletion is deferred until the graphics
     // timeline has passed all copies and draws already submitted to the shared queue.
     void UpdateDisplayTextures() {
-        if (requestedDisplayScale == displayScale ||
+        if ((requestedDisplayScale == displayScale && requestedDisplayWidth <= displayWidth &&
+             requestedDisplayHeight <= displayHeight) ||
             (failedDisplayScale != 0 && requestedDisplayScale == failedDisplayScale) ||
             pendingDisplayFrame != kInvalidFrameIndex || acquiredDisplayFrame != kInvalidFrameIndex) {
             return;
@@ -2050,8 +2053,8 @@ struct VulkanGraphicsContext::Impl {
         std::array<DisplayFrameContext, kFrameCount + 1> newFrames{};
         if (requestedDisplayScale != 0) {
             const Texture2DSpec spec{
-                .width = ymir::vdp::kMaxResH * requestedDisplayScale,
-                .height = ymir::vdp::kMaxResV * requestedDisplayScale,
+                .width = requestedDisplayWidth * requestedDisplayScale,
+                .height = requestedDisplayHeight * requestedDisplayScale,
                 .format = PixelFormat::R8G8B8A8_UNORM,
                 .access = TextureAccess::Static,
                 .filterMode = TextureFilterMode::Nearest,
@@ -2082,16 +2085,29 @@ struct VulkanGraphicsContext::Impl {
         }
         displayFrames = newFrames;
         displayScale = requestedDisplayScale;
+        displayWidth = requestedDisplayWidth;
+        displayHeight = requestedDisplayHeight;
         publishedDisplayFrame = displayedFrame = kInvalidFrameIndex;
     }
 
     vk::Image ReserveDisplayOutputTexture(uint32 width, uint32 height, uint32 scale) {
         std::unique_lock lock{displayMutex};
+        // Native copies may include the full framebuffer. Scaled copies contain only the active raster.
+        const uint32 poolWidth = scale == 1 || width > ymir::vdp::kMaxResH / 2 ?
+                                 ymir::vdp::kMaxResH : ymir::vdp::kMaxResH / 2;
+        const uint32 poolHeight = scale == 1 || height > ymir::vdp::kMaxResV / 2 ?
+                                  ymir::vdp::kMaxResV : ymir::vdp::kMaxResV / 2;
         if (requestedDisplayScale != scale) {
             requestedDisplayScale = scale;
+            requestedDisplayWidth = poolWidth;
+            requestedDisplayHeight = poolHeight;
             failedDisplayScale = 0;
+        } else {
+            requestedDisplayWidth = std::max(requestedDisplayWidth, poolWidth);
+            requestedDisplayHeight = std::max(requestedDisplayHeight, poolHeight);
         }
-        if (displayScale != scale || pendingDisplayFrame != kInvalidFrameIndex) {
+        if (displayScale != scale || width > displayWidth || height > displayHeight ||
+            pendingDisplayFrame != kInvalidFrameIndex) {
             return {};
         }
 
@@ -2133,6 +2149,7 @@ struct VulkanGraphicsContext::Impl {
     void ResetDisplayOutputTextures() {
         std::unique_lock lock{displayMutex};
         requestedDisplayScale = failedDisplayScale = 0;
+        requestedDisplayWidth = requestedDisplayHeight = 0;
         pendingDisplayFrame = publishedDisplayFrame = displayedFrame = kInvalidFrameIndex;
         // An already acquired image can still be in the graphics command buffer. Present releases it.
     }
@@ -2417,6 +2434,11 @@ std::optional<DisplayTextureSpec> VulkanGraphicsContext::AcquireCurrentDisplayOu
 
 void VulkanGraphicsContext::ReleaseCurrentDisplayOutputTexture() {
     // Display textures stay in the shader-read layout; the image is released at Present
+}
+
+uint32 VulkanGraphicsContext::GetFailedDisplayScale() {
+    std::unique_lock lock{m_impl->displayMutex};
+    return m_impl->failedDisplayScale;
 }
 
 void VulkanGraphicsContext::ResetDisplayOutputTextures() {

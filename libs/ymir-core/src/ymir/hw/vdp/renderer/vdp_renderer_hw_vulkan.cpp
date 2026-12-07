@@ -136,13 +136,13 @@ struct VulkanVDPRenderer::Impl {
             return result == vk::Result::eSuccess ? value : 0;
         }
 
-        void Wait(uint64 timeout, uint64 value) const {
+        bool Wait(uint64 value) const {
             const vk::SemaphoreWaitInfo info{
                 .semaphoreCount = 1,
                 .pSemaphores = &semaphore,
                 .pValues = &value,
             };
-            (void)device.waitSemaphores(info, timeout);
+            return device.waitSemaphores(info, 5'000'000'000ull) == vk::Result::eSuccess;
         }
     } computeFence;
 
@@ -881,23 +881,22 @@ struct VulkanVDPRenderer::Impl {
         }
 
         /// @brief Moves to the next frame, waiting for the GPU to finish with it.
-        void MoveToNextFrame(TimelineFence &fence) {
+        bool MoveToNextFrame(TimelineFence &fence) {
             ++frameIndex;
             if (frameIndex >= count) {
                 frameIndex = 0;
             }
 
             FrameContext &nextFrame = GetCurrentFrame();
-            if (fence.GetCompletedValue() < nextFrame.signaledValue) {
-                fence.Wait(UINT64_MAX, nextFrame.signaledValue);
+            if (!fence.Wait(nextFrame.signaledValue)) {
+                return false;
             }
             nextFrame.Reset();
+            return true;
         }
 
-        void WaitForLatestFrame(TimelineFence &fence) {
-            if (fence.GetCompletedValue() < currFenceValue) {
-                fence.Wait(UINT64_MAX, currFenceValue);
-            }
+        bool WaitForLatestFrame(TimelineFence &fence) {
+            return fence.Wait(currFenceValue);
         }
 
         FrameContext &operator[](size_t index) {
@@ -1937,7 +1936,10 @@ struct VulkanVDPRenderer::Impl {
         if (!uploadBuffer.Allocate(size, alignment, computeFence.GetCompletedValue(), outAlloc)) {
             // Block until next fence completes and retry
             const uint64 waitValue = uploadBuffer.FindFenceValueForAllocation(size, alignment);
-            computeFence.Wait(UINT64_MAX, waitValue);
+            if (!computeFence.Wait(waitValue)) {
+                Fail("Vulkan upload wait failed");
+                return util::ErrorMessage{"Vulkan upload wait failed"};
+            }
 
             // At this point, we really should be able to allocate the buffer
             if (!uploadBuffer.Allocate(size, alignment, computeFence->GetCompletedValue(), outAlloc)) {
@@ -1946,7 +1948,10 @@ struct VulkanVDPRenderer::Impl {
                 // far runs in order, and bindings are set again before each dispatch.
                 if (auto submitted = SubmitCommandList()) {
                     uploadBuffer.EndFrame(submitted.Value());
-                    computeFence.Wait(UINT64_MAX, submitted.Value());
+                    if (!computeFence.Wait(submitted.Value())) {
+                        Fail("Vulkan upload wait failed");
+                        return util::ErrorMessage{"Vulkan upload wait failed"};
+                    }
                     if (uploadBuffer.Allocate(size, alignment, computeFence->GetCompletedValue(), outAlloc)) {
                         devlog::debug<grp::vk_base>("Upload buffer was full; submitted pending work early");
                         return {};
@@ -1997,8 +2002,10 @@ struct VulkanVDPRenderer::Impl {
 
         // The buffers may be in use by recorded or in-flight work
         if (hires.scale > 1) {
-            SubmitCommandList();
-            frames.WaitForLatestFrame(computeFence);
+            if (!SubmitCommandList() || !frames.WaitForLatestFrame(computeFence)) {
+                Fail("could not finish work before resizing Vulkan resources");
+                return util::ErrorMessage{"Vulkan resolution change could not finish pending GPU work"};
+            }
         }
         hires.fbram.Release();
         hires.internalOut.Release();
@@ -2463,7 +2470,10 @@ struct VulkanVDPRenderer::Impl {
         }
 
         // Wait for it to complete
-        computeFence.Wait(UINT64_MAX, result.Value());
+        if (!computeFence.Wait(result.Value())) {
+            Fail("Vulkan framebuffer readback wait failed");
+            return;
+        }
         InvalidateDownloadBuffer();
 
         // Copy the downloaded framebuffer
@@ -2491,7 +2501,10 @@ struct VulkanVDPRenderer::Impl {
             devlog::warn<grp::vk_base>("Failed to submit command list: {}", result.Error().message);
             return nullptr;
         }
-        computeFence.Wait(UINT64_MAX, result.Value());
+        if (!computeFence.Wait(result.Value())) {
+            Fail("Vulkan framebuffer readback wait failed");
+            return nullptr;
+        }
         InvalidateDownloadBuffer();
         return static_cast<const uint8 *>(vdp1.fbramDownloadBufferPtr);
     }
@@ -4857,6 +4870,9 @@ struct VulkanVDPRenderer::Impl {
     }
 
     void VDP2EndFrame() {
+        if (failed.load(std::memory_order_acquire)) {
+            return;
+        }
         const uint32 vShift = vdpState.regs2.TVMD.IsInterlaced() ? 1u : 0u;
         const uint32 vres = VRes >> vShift;
         VDP2RenderLayerLines(vres - 1);
@@ -4888,11 +4904,14 @@ struct VulkanVDPRenderer::Impl {
         hwCallbacks.FrameCopySubmitted(result.HasValue());
         if (!result) {
             Fail(result.Error().message);
+            return;
         }
 
-        // Advance frame
-        uploadBuffer.EndFrame(frames.currFenceValue);
-        frames.MoveToNextFrame(computeFence);
+        uploadBuffer.EndFrame(result.Value());
+        if (!frames.MoveToNextFrame(computeFence)) {
+            Fail("Vulkan frame retirement wait failed");
+            return;
+        }
 
         // Setup command buffer
         BeginCommandBuffer();
@@ -4901,20 +4920,22 @@ struct VulkanVDPRenderer::Impl {
     /// @brief Ends and submits the current command buffer, signaling the next fence value.
     /// @return the signaled fence value or an error message
     util::ValueResult<uint64> SubmitCurrent() {
+        if (failed.load(std::memory_order_acquire)) {
+            return util::ErrorMessage{"Vulkan renderer has already failed"};
+        }
         if (cmdList.failed) {
-            cmdList.failed = false;
-            Fail("could not record a dispatch (pipeline creation or constants ring overflow)");
+            return util::ErrorMessage{"could not record a dispatch (pipeline creation or constants ring overflow)"};
         }
         cmdList.FullBarrier();
         if (auto r = cmdList.End(); r != vk::Result::eSuccess) {
             return util::ErrorMessage{fmt::format("Could not end command buffer: {}", vk::to_string(r))};
         }
-        const uint64 signalValue = frames.IncrementFence();
+        const uint64 signalValue = frames.GetNextFenceValue();
         if (auto r = Submit(cmdList.CommandBuffer(), signalValue); r != vk::Result::eSuccess) {
             // A lost device (driver reset, GPU hang) makes every later frame fail
             return util::ErrorMessage{fmt::format("Could not submit command buffer: {}", vk::to_string(r))};
         }
-        return signalValue;
+        return frames.IncrementFence();
     }
 
     /// @brief Submits the command buffer as is and continues the frame in a new command buffer.
@@ -4924,6 +4945,7 @@ struct VulkanVDPRenderer::Impl {
         auto result = SubmitCurrent();
         if (!result) {
             Fail(result.Error().message);
+            return result;
         }
         BeginCommandBuffer();
         return result;
