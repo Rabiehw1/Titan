@@ -30,6 +30,7 @@ namespace settings::video {
         void Deinterlace(SharedContext &ctx);
         void TransparentMeshes(SharedContext &ctx);
         void ResolutionScale(SharedContext &ctx);
+        void SmoothBackgrounds(SharedContext &ctx);
 
     } // namespace enhancements
 

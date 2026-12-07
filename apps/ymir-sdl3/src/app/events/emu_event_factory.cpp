@@ -75,6 +75,13 @@ EmuEvent SetResolutionScale(uint32 scale) {
     });
 }
 
+EmuEvent SetSmoothBackgrounds(bool enable) {
+    return RunFunction([=](SharedContext &ctx) {
+        ctx.saturn.instance->VDP.ModifyEnhancements(
+            [&](vdp::config::Enhancements &enhancements) { enhancements.smoothBackgrounds = enable; });
+    });
+}
+
 EmuEvent UseNullVDPRenderer(util::Event &event) {
     return RunFunction([&event](SharedContext &ctx) {
         auto &vdp = ctx.saturn.instance->VDP;

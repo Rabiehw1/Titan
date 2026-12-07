@@ -30,6 +30,10 @@ struct Enhancements {
     /// The software renderer ignores this setting.
     uint32_t resolutionScale = 1;
 
+    /// @brief Smooth the edges of the NBG0-3 background layers when drawing above native resolution, with an
+    /// edge-directed pixel-art filter. Has no effect at native resolution. The software renderer ignores this setting.
+    bool smoothBackgrounds = false;
+
     static constexpr uint32_t kMaxResolutionScale = 5;
 
     /// @brief Determines if any enhancement is enabled:
@@ -37,7 +41,7 @@ struct Enhancements {
     /// - `transparentMeshes` is set to `true`
     /// @return `true` if any enhancement is active, `false` otherwise
     bool AnyEnabled() const {
-        return deinterlace || transparentMeshes || resolutionScale > 1;
+        return deinterlace || transparentMeshes || resolutionScale > 1 || smoothBackgrounds;
     }
 };
 

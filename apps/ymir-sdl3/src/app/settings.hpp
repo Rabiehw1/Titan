@@ -504,6 +504,8 @@ struct Settings {
             util::Observable<bool> transparentMeshes;
             /// @brief Internal resolution scale for GPU renderers (1..5).
             util::Observable<uint32> resolutionScale;
+            /// @brief Smooth NBG background edges above native resolution.
+            util::Observable<bool> smoothBackgrounds;
         } enhancements;
     } video;
 

@@ -78,6 +78,7 @@ static const bool colorGradEnable = BitTest(g_commonParams.layerParams, 28);
 
 static const bool deinterlace = BitTest(g_commonParams.enhancements, 0);
 static const bool transparentMeshes = BitTest(g_commonParams.enhancements, 1);
+static const bool smoothBackgrounds = BitTest(g_commonParams.enhancements, 2);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Utilities
@@ -118,8 +119,43 @@ bool IsLayerEnabled(uint layer) {
     return BitTest(g_commonParams.layerParams, layer);
 }
 
+// Edge-directed pixel-art smoothing of a native layer at the current hi-res pixel. Generalizes EPX/Scale2x to any
+// scale: where two orthogonal neighbors match each other and differ from the other two, the corner triangle of this
+// pixel nearest to them takes their texel (color and attributes). At 2x this is exactly EPX.
+uint4 SmoothLayerIn(uint2 pos, uint layer) {
+    const uint4 E = g_layerIn[uint3(pos, layer)];
+    const uint4 B = g_layerIn[uint3(pos.x, pos.y > 0 ? pos.y - 1 : pos.y, layer)];
+    const uint4 D = g_layerIn[uint3(pos.x > 0 ? pos.x - 1 : pos.x, pos.y, layer)];
+    const uint4 F = g_layerIn[uint3(pos.x + 1, pos.y, layer)];
+    const uint4 H = g_layerIn[uint3(pos.x, pos.y + 1, layer)];
+    const bool BD = all(B == D);
+    const bool BF = all(B == F);
+    const bool DH = all(D == H);
+    const bool FH = all(F == H);
+    // Sub-pixel center within the native pixel, in units of 1/(2*kScale)
+    const uint2 sub = (g_hiPos % kScale) * 2u + 1u;
+    const uint2 inv = kScale * 2u - sub;
+    // Corner triangle test: distance from the corner (x + y) at most half a pixel, i.e. <= kScale in these units
+    if (sub.x + sub.y <= kScale && BD && !BF && !DH) {
+        return B;
+    }
+    if (inv.x + sub.y <= kScale && BF && !BD && !FH) {
+        return F;
+    }
+    if (sub.x + inv.y <= kScale && DH && !BD && !FH) {
+        return D;
+    }
+    if (inv.x + inv.y <= kScale && FH && !BF && !DH) {
+        return H;
+    }
+    return E;
+}
+
 // Reads a layer at the native pixel `pos`, or the hi-res sprite layers at the current hi-res pixel
 uint4 LayerIn(uint2 pos, uint layer) {
+    if (kScale > 1 && smoothBackgrounds && layer <= kBGLayerNBG3) {
+        return SmoothLayerIn(pos, layer);
+    }
     if (kScale > 1 && layer >= kBGLayerSprite) {
         return g_hiSpriteIn[uint3(g_hiPos, layer - kBGLayerSprite)];
     }

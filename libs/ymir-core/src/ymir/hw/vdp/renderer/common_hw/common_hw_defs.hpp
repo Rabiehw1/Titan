@@ -91,7 +91,8 @@ static_assert(sizeof(HLSLint3) == sizeof(HLSLint) * 3);
 struct EnhancementsParams {
     HLSLuint deinterlace : 1;       //     0  Deinterlace
     HLSLuint transparentMeshes : 1; //     1  Render mesh sprites as transparent
-    HLSLuint : 2;                   //   2-3  (unused)
+    HLSLuint smoothBackgrounds : 1; //     2  Smooth NBG edges at hi-res
+    HLSLuint : 1;                   //     3  (unused)
     HLSLuint fbScale : 4;           //   4-7  Internal resolution scale of the framebuffer being drawn (0 or 1 = native)
 };
 static_assert(sizeof(EnhancementsParams) == sizeof(HLSLuint));

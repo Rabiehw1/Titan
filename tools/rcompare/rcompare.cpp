@@ -631,6 +631,7 @@ int main(int argc, char **argv) {
     bool mesh = false, deinterlace = false;
     uint32_t scale = 1, hiresEvery = 300;
     std::vector<std::pair<unsigned, uint32_t>> scaleSwitches;
+    bool smoothBackgrounds = false;
     std::string hiresDir;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string a = argv[i], v = argv[i + 1];
@@ -648,6 +649,8 @@ int main(int argc, char **argv) {
             scale = std::max(1, std::stoi(v));
         } else if (a == "--hires") {
             hiresDir = v;
+        } else if (a == "--smooth") {
+            smoothBackgrounds = v != "0";
         } else if (a == "--switch-scale") {
             // FRAME:SCALE[,FRAME:SCALE...] changes the internal resolution scale while running
             for (size_t pos = 0; pos < v.size();) {
@@ -723,7 +726,9 @@ int main(int argc, char **argv) {
             return 1;
         }
         test->VDP.SetVulkanFrameCopyRequestCallback({&vkCapture, VulkanCapture::OnRequest});
-        test->VDP.ModifyEnhancements([&](ymir::vdp::config::Enhancements &e) { e.resolutionScale = scale; });
+        test->VDP.ModifyEnhancements([&](ymir::vdp::config::Enhancements &e) { e.resolutionScale = scale;
+            e.smoothBackgrounds = smoothBackgrounds;
+        });
     }
 #else
     if (useVK) {
@@ -744,7 +749,9 @@ int main(int argc, char **argv) {
             return 1;
         }
         test->VDP.SetDirect3D12FrameCopyRequestCallback({&capture, D3D12Capture::OnRequest});
-        test->VDP.ModifyEnhancements([&](ymir::vdp::config::Enhancements &e) { e.resolutionScale = scale; });
+        test->VDP.ModifyEnhancements([&](ymir::vdp::config::Enhancements &e) { e.resolutionScale = scale;
+            e.smoothBackgrounds = smoothBackgrounds;
+        });
     }
 #else
     if (useHW) {

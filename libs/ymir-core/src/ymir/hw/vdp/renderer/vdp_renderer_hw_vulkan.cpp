@@ -1967,6 +1967,7 @@ struct VulkanVDPRenderer::Impl {
         VDP1CommonRenderParams &params1 = vdp1.cpuCommonRenderParams;
         params1.enhancements.deinterlace = enhancements.deinterlace;
         params1.enhancements.transparentMeshes = enhancements.transparentMeshes;
+        params1.enhancements.smoothBackgrounds = enhancements.smoothBackgrounds;
 
         vdp2.cpuCommonRenderParams.enhancements = params1.enhancements;
 

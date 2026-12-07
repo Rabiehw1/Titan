@@ -1140,6 +1140,7 @@ void Settings::ResetToDefaults() {
     video.enhancements.deinterlace = false;
     video.enhancements.transparentMeshes = false;
     video.enhancements.resolutionScale = 1;
+    video.enhancements.smoothBackgrounds = false;
 
     audio.volume = 0.8;
     audio.mute = false;
@@ -1664,6 +1665,7 @@ SettingsLoadResult Settings::Load(const std::filesystem::path &path) {
                 auto resolutionScale = video.enhancements.resolutionScale.Get();
                 Parse(tblEnhancements, "ResolutionScale", resolutionScale);
                 video.enhancements.resolutionScale = std::clamp(resolutionScale, 1u, 5u);
+                Parse(tblEnhancements, "SmoothBackgrounds", video.enhancements.smoothBackgrounds);
             }
         } else {
             Parse(tblVideo, "Deinterlace", video.enhancements.deinterlace);
@@ -2079,6 +2081,7 @@ SettingsSaveResult Settings::Save() {
                 {"Deinterlace", video.enhancements.deinterlace.Get()},
                 {"TransparentMeshes", video.enhancements.transparentMeshes.Get()},
                 {"ResolutionScale", video.enhancements.resolutionScale.Get()},
+                {"SmoothBackgrounds", video.enhancements.smoothBackgrounds.Get()},
             }}},
         }}},
 

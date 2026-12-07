@@ -328,8 +328,8 @@ namespace settings::video {
             ImGui::TextUnformatted("Internal resolution:");
             widgets::ExplanationTooltip(
                 "Draws VDP1 graphics (sprites, polygons and 3D models) and the sprite layer at a higher resolution, "
-                "giving sharper polygon edges and more texture detail. Background layers are scaled up from the "
-                "Saturn's own resolution.\n"
+                "giving sharper polygon edges and more texture detail. Background layers are drawn at the same "
+                "scale, so zoomed and rotating backgrounds are sharper too.\n"
                 "\n"
                 "Only applies to GPU renderers, in progressive (non-interlaced) modes with 16-bit sprites.\n"
                 "Higher scales use more video memory and GPU time.");
@@ -344,6 +344,23 @@ namespace settings::video {
                 }
                 ImGui::EndCombo();
             }
+        }
+
+        void SmoothBackgrounds(SharedContext &ctx) {
+            auto &settings = ctx.serviceLocator.GetRequired<Settings>();
+            auto &videoSettings = settings.video;
+            bool smooth = videoSettings.enhancements.smoothBackgrounds.Get();
+            ImGui::BeginDisabled(videoSettings.enhancements.resolutionScale.Get() <= 1);
+            if (settings.MakeDirty(ImGui::Checkbox("Smooth 2D backgrounds", &smooth))) {
+                videoSettings.enhancements.smoothBackgrounds = smooth;
+            }
+            ImGui::EndDisabled();
+            widgets::ExplanationTooltip(
+                "Rounds off the jagged diagonal edges of 2D background layers and text with a pixel-art filter "
+                "when the internal resolution is above native. Changes the look of the original art.\n"
+                "\n"
+                "Does not apply to sprites or rotating backgrounds. While enabled, zoomed backgrounds are filtered "
+                "from the Saturn's own resolution instead of drawn at the higher scale.");
         }
 
         void TransparentMeshes(SharedContext &ctx) {

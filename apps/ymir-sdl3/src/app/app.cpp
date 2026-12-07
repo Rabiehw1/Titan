@@ -342,6 +342,8 @@ int App::Run(const CommandLineOptions &options) {
             [&](bool value) { m_context.EnqueueEvent(events::emu::SetTransparentMeshes(value)); });
         videoSettings.enhancements.resolutionScale.Observe(
             [&](uint32 value) { m_context.EnqueueEvent(events::emu::SetResolutionScale(value)); });
+        videoSettings.enhancements.smoothBackgrounds.Observe(
+            [&](bool value) { m_context.EnqueueEvent(events::emu::SetSmoothBackgrounds(value)); });
     }
 
     // Profile priority:
