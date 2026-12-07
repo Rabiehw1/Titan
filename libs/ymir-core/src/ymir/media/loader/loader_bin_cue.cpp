@@ -708,9 +708,13 @@ bool Load(std::filesystem::path cuePath, Disc &disc, bool preloadToRAM, CbLoader
             trackSectors += gapSectors;
 
             // If we're dealing with a raw data track, check where it actually ends
-            if (prevTrack.controlADR == 0x41 && prevTrack.hasHeader) {
-                for (uint32 sector = trackSectors - 1; sector < trackSectors; --sector) {
-                    const uintmax_t headerPos = sector * prevTrack.sectorSize;
+            // Only the data sectors are in the file: the PREGAP (not stored) comes first and the POSTGAP last, so data
+            // sector `sector` sits at FAD frameAddress + pregap + sector. (ImgBurn writes PREGAP on the second data
+            // track; scanning from the track start without skipping it rejected every sector and emptied the track.)
+            if (prevTrack.controlADR == 0x41 && prevTrack.hasHeader && trackSectors > gapSectors) {
+                const uint32 dataSectors = trackSectors - gapSectors;
+                for (uint32 sector = dataSectors - 1; sector < dataSectors; --sector) {
+                    const uintmax_t headerPos = static_cast<uintmax_t>(sector) * prevTrack.sectorSize;
                     std::array<uint8, 16> header;
                     if (reader->Read(binOffset + headerPos, 16, header) == 16) {
                         if (prevTrack.hasSyncBytes) {
@@ -724,7 +728,7 @@ bool Load(std::filesystem::path cuePath, Disc &disc, bool preloadToRAM, CbLoader
                             }
                         }
 
-                        const uint32 currFAD = frameAddress + sector;
+                        const uint32 currFAD = frameAddress + prevSheetTrack.pregap + sector;
                         const std::array<uint8, 4> expectedHeader{
                             static_cast<uint8>(util::to_bcd(currFAD / 75 / 60)),
                             static_cast<uint8>(util::to_bcd((currFAD / 75) % 60)),
@@ -743,7 +747,12 @@ bool Load(std::filesystem::path cuePath, Disc &disc, bool preloadToRAM, CbLoader
             }
 
             // Determine pregap and postgap sizes
-            const uintmax_t pregapBytes = switchedToNewFile ? 0 : prevSheetTrack.pregap * prevTrack.sectorSize;
+            // PREGAP sectors are not stored in BINARY files and are synthesized as silence. The WAVE loader already
+            // inserts the PREGAP of the first track in the file, so it must not be added again for that file's track.
+            // (Skipping it for every track that ended a file dropped the PREGAP of each file's last track: the track
+            // played its data where the gap should be.)
+            const bool pregapInFile = switchedToNewFile && sheet.files[prevSheetTrack.fileIndex].format == "WAVE";
+            const uintmax_t pregapBytes = pregapInFile ? 0 : prevSheetTrack.pregap * prevTrack.sectorSize;
             const uintmax_t postgapBytes = prevSheetTrack.postgap * prevTrack.sectorSize;
 
             const uintmax_t trackSizeBytes = static_cast<uintmax_t>(trackSectors - gapSectors) * prevTrack.sectorSize;

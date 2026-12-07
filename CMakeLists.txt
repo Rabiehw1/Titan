@@ -169,6 +169,10 @@ add_subdirectory(libs)
 
 # Titan: test tools for the clean-room firmware (firmware/README.md).
 option(Titan_RCOMPARE "Build titan-rcompare, the renderer comparison tool" ON)
+option(Titan_CUECHECK "Build titan-cuecheck, the BIN/CUE layout checker" ON)
+if (Titan_CUECHECK)
+    add_subdirectory(tools/cuecheck)
+endif()
 if (Titan_RCOMPARE)
     add_subdirectory(tools/rcompare)
 endif ()
