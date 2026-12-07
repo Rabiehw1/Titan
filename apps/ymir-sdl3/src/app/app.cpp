@@ -1385,6 +1385,10 @@ void App::RunEmulator() {
         std::set<int> m_freePlayerIndices;
     };
 
+    int loggedGamepadButtons = 0; // first button presses are logged for controller diagnostics
+    int loggedJoystickButtons = 0;
+    int loggedGamepadAxes = 0;
+
     // Track connected gamepads and mice and assigned player indices
     // NOTE: SDL3 has a bug with Windows raw input where new controllers are always assigned to player index 0.
     // We'll manage player indices manually instead.
@@ -1658,7 +1662,27 @@ void App::RunEmulator() {
                     const int playerIndex = gamepadPlayerIndices.AssignPlayerIndex(evt.gdevice.which);
                     gamepads[evt.gdevice.which] = gamepad;
                     inputContext.ConnectGamepad(playerIndex);
-                    devlog::debug<grp::base>("Gamepad {} added -> player index {}", evt.gdevice.which, playerIndex);
+                    {
+                        // Written to titan.log (stderr) even in release builds, so controller problems can be diagnosed (#137)
+                        char guid[64] = {};
+                        SDL_GUIDToString(SDL_GetGamepadGUIDForID(evt.gdevice.which), guid, sizeof(guid));
+                        const char *name = SDL_GetGamepadName(gamepad);
+                        const SDL_JoystickConnectionState conn = SDL_GetGamepadConnectionState(gamepad);
+                        char *mapping = SDL_GetGamepadMapping(gamepad);
+                        fmt::println(stderr,
+                            "Gamepad {} added -> player index {}: \"{}\" type {} vendor {:04X} product {:04X} "
+                            "connection {} GUID {}",
+                            evt.gdevice.which, playerIndex, name != nullptr ? name : "(unnamed)",
+                            static_cast<int>(SDL_GetGamepadType(gamepad)), SDL_GetGamepadVendor(gamepad),
+                            SDL_GetGamepadProduct(gamepad),
+                            conn == SDL_JOYSTICK_CONNECTION_WIRELESS ? "wireless"
+                            : conn == SDL_JOYSTICK_CONNECTION_WIRED  ? "wired"
+                                                                     : "unknown",
+                            guid);
+                        fmt::println(stderr, "Gamepad {} mapping: {}", evt.gdevice.which,
+                                                mapping != nullptr ? mapping : "(none)");
+                        SDL_free(mapping);
+                    }
                 }
                 break;
             }
@@ -1686,13 +1710,33 @@ void App::RunEmulator() {
             {
                 const int playerIndex = gamepadPlayerIndices.GetPlayerIndex(evt.gaxis.which);
                 const float value = evt.gaxis.value < 0 ? evt.gaxis.value / 32768.0f : evt.gaxis.value / 32767.0f;
+                if (std::abs(value) > 0.5f && loggedGamepadAxes < 16) {
+                    ++loggedGamepadAxes;
+                    fmt::println(stderr, "Gamepad {} axis {} = {:.2f} -> player index {}", evt.gaxis.which,
+                                 static_cast<int>(evt.gaxis.axis), value, playerIndex);
+                }
                 inputContext.ProcessPrimitive(playerIndex, input::SDL3ToGamepadAxis1D((SDL_GamepadAxis)evt.gaxis.axis),
                                               value);
                 break;
             }
+            case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+                // Raw button presses, before the gamepad mapping: shows whether a controller's buttons arrive but are
+                // lost by its mapping (#137)
+                if (loggedJoystickButtons < 16) {
+                    ++loggedJoystickButtons;
+                    fmt::println(stderr, "Joystick {} raw button {} pressed", evt.jbutton.which,
+                                            static_cast<int>(evt.jbutton.button));
+                }
+                break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN: [[fallthrough]];
             case SDL_EVENT_GAMEPAD_BUTTON_UP: //
             {
+                if (evt.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && loggedGamepadButtons < 16) {
+                    ++loggedGamepadButtons;
+                    fmt::println(stderr, "Gamepad {} button {} pressed -> player index {}", evt.gbutton.which,
+                                            static_cast<int>(evt.gbutton.button),
+                                            gamepadPlayerIndices.GetPlayerIndex(evt.gbutton.which));
+                }
                 const int playerIndex = gamepadPlayerIndices.GetPlayerIndex(evt.gbutton.which);
                 inputContext.ProcessPrimitive(
                     playerIndex, input::SDL3ToGamepadButton((SDL_GamepadButton)evt.gbutton.button), evt.gbutton.down);
