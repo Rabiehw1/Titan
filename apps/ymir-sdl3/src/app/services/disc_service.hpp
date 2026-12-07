@@ -34,6 +34,12 @@ public:
     /// @return True if successful.
     bool LoadDiscImage(std::filesystem::path path, bool showErrorModal);
 
+    /// @brief Swaps to another disc of the loaded M3U playlist, as if the tray was opened, the disc changed and the
+    /// tray closed. Must run on the emulator thread.
+    /// @param[in] index Index of the disc in the playlist.
+    /// @return True if successful.
+    bool SwapPlaylistDisc(size_t index);
+
     /// @brief Loads the list of recent discs from disk.
     void LoadRecentDiscs();
 

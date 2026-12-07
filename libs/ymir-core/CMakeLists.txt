@@ -167,6 +167,7 @@ add_library(ymir-core
 
     include/ymir/media/loader/loader.hpp
     include/ymir/media/loader/loader_bin_cue.hpp
+    include/ymir/media/loader/playlist_m3u.hpp
     include/ymir/media/loader/loader_chd.hpp
     include/ymir/media/loader/loader_img_ccd_sub.hpp
     include/ymir/media/loader/loader_iso.hpp
@@ -312,6 +313,7 @@ add_library(ymir-core
 
     src/ymir/media/loader/loader.cpp
     src/ymir/media/loader/loader_bin_cue.cpp
+    src/ymir/media/loader/playlist_m3u.cpp
     src/ymir/media/loader/loader_chd.cpp
     src/ymir/media/loader/loader_img_ccd_sub.cpp
     src/ymir/media/loader/loader_iso.cpp

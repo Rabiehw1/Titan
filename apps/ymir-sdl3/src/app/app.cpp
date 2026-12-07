@@ -2278,6 +2278,19 @@ void App::RunEmulator() {
                         ImGui::EndMenu();
                     }
 #endif
+                    if (!m_context.state.discPlaylist.empty() && ImGui::BeginMenu("Change disc")) {
+                        const auto &playlist = m_context.state.discPlaylist;
+                        for (size_t i = 0; i < playlist.size(); ++i) {
+                            const std::string label =
+                                fmt::format("Disc {}: {}##playlist{}", i + 1, playlist[i].filename(), i);
+                            if (ImGui::MenuItem(label.c_str(), nullptr, i == m_context.state.discPlaylistIndex)) {
+                                m_context.EnqueueEvent(events::emu::RunFunction([i](SharedContext &ctx) {
+                                    ctx.serviceLocator.GetRequired<services::DiscService>().SwapPlaylistDisc(i);
+                                }));
+                            }
+                        }
+                        ImGui::EndMenu();
+                    }
                     if (ImGui::MenuItem("Open/close tray",
                                         input::ToShortcut(inputContext, actions::cd_drive::OpenCloseTray).c_str())) {
                         m_context.EnqueueEvent(events::emu::OpenCloseTray());
@@ -3586,6 +3599,7 @@ void App::EmulatorThread() {
                     m_saveStateService.LoadDebuggerState();
                     m_context.state.loadedDiscImagePath.clear();
                     m_context.state.loadedDiscDrivePath = path;
+                    m_context.state.discPlaylist.clear();
                     auto iplLoadResult = m_romService.LoadIPLROM();
                     if (!iplLoadResult.succeeded) {
                         m_windowManagerService.OpenSimpleErrorModal(
@@ -3601,6 +3615,7 @@ void App::EmulatorThread() {
                 m_context.saturn.instance->EjectDisc();
                 m_context.state.loadedDiscImagePath.clear();
                 m_context.state.loadedDiscDrivePath.clear();
+                m_context.state.discPlaylist.clear();
                 if (settings.system.internalBackupRAMPerGame) {
                     m_context.EnqueueEvent(events::emu::LoadInternalBackupMemory());
                 }

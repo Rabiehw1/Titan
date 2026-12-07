@@ -723,6 +723,10 @@ struct SharedContext {
         std::filesystem::path loadedDiscImagePath;
         std::filesystem::path loadedDiscDrivePath;
         std::deque<std::filesystem::path> recentDiscs;
+        /// @brief Disc images of the loaded M3U playlist, in order (empty if a single image was loaded).
+        std::vector<std::filesystem::path> discPlaylist;
+        /// @brief Index of the playlist disc in the drive.
+        size_t discPlaylistIndex = 0;
     } state;
 
     struct Tracers {

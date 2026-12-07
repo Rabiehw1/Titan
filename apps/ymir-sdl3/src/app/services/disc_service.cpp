@@ -11,6 +11,7 @@
 #include <app/shared_context.hpp>
 
 #include <ymir/media/disc.hpp>
+#include <ymir/media/loader/playlist_m3u.hpp>
 #include <ymir/media/loader/loader.hpp>
 #include <ymir/sys/saturn.hpp>
 #include <ymir/util/dev_log.hpp>
@@ -39,7 +40,8 @@ void DiscService::OpenLoadDiscDialog() {
     params.dialogTitle = "Load Sega Saturn disc image";
     params.defaultPath = m_context.state.loadedDiscImagePath;
     params.filters = {
-        {.name = "All supported formats (*.ccd, *.chd, *.cue, *.iso, *.mds)", .filters = "ccd;chd;cue;iso;mds"},
+        {.name = "All supported formats (*.ccd, *.chd, *.cue, *.iso, *.mds, *.m3u)", .filters = "ccd;chd;cue;iso;mds;m3u;m3u8"},
+        {.name = "Multi-disc playlists (*.m3u)", .filters = "m3u;m3u8"},
         {.name = "All files (*.*)", .filters = "*"}};
     params.userdata = this;
     params.callback = [](void *userdata, const char *const *filelist, int filter) {
@@ -106,8 +108,26 @@ bool DiscService::LoadDiscImage(std::filesystem::path path, bool showErrorModal)
         });
     };
 
+    // An M3U playlist loads its first disc; the playlist path stays the game's identity (recent list, save states,
+    // per-game backup memory) so all discs share them
+    std::filesystem::path imagePath = path;
+    std::vector<std::filesystem::path> playlist;
+    if (ymir::media::playlist::IsPlaylistPath(path)) {
+        std::string error;
+        playlist = ymir::media::playlist::LoadM3U(path, error);
+        if (playlist.empty()) {
+            devlog::error<grp::media>("{}: {}", path, error);
+            if (showErrorModal) {
+                showError(error);
+            }
+            return false;
+        }
+        imagePath = playlist.front();
+        devlog::info<grp::base>("Playlist with {} disc(s); loading {}", playlist.size(), imagePath);
+    }
+
     bool hasErrors = false;
-    if (!ymir::media::LoadDisc(path, disc, settings.general.preloadDiscImagesToRAM,
+    if (!ymir::media::LoadDisc(imagePath, disc, settings.general.preloadDiscImagesToRAM,
                                [&](ymir::media::MessageType type, std::string message) {
                                    switch (type) {
                                    case ymir::media::MessageType::InvalidFormat:
@@ -154,6 +174,8 @@ bool DiscService::LoadDiscImage(std::filesystem::path path, bool showErrorModal)
 
     // Update currently loaded disc path
     m_context.state.loadedDiscImagePath = path;
+    m_context.state.discPlaylist = std::move(playlist);
+    m_context.state.discPlaylistIndex = 0;
     m_context.state.loadedDiscDrivePath.clear();
     session::SetGame(path);
 
@@ -185,6 +207,42 @@ bool DiscService::LoadDiscImage(std::filesystem::path path, bool showErrorModal)
     if (m_context.paused && settings.general.unpauseOnDiscLoad) {
         m_context.EnqueueEvent(events::emu::SetPaused(false));
     }
+    return true;
+}
+
+bool DiscService::SwapPlaylistDisc(size_t index) {
+    auto &playlist = m_context.state.discPlaylist;
+    if (index >= playlist.size()) {
+        return false;
+    }
+    const std::filesystem::path &imagePath = playlist[index];
+
+    ymir::media::Disc disc{};
+    std::string lastError;
+    if (!ymir::media::LoadDisc(imagePath, disc, m_settings.general.preloadDiscImagesToRAM,
+                               [&](ymir::media::MessageType type, std::string message) {
+                                   if (type == ymir::media::MessageType::Error ||
+                                       type == ymir::media::MessageType::NotValid) {
+                                       devlog::error<grp::media>("{}", message);
+                                       lastError = std::move(message);
+                                   }
+                               })) {
+        m_context.DisplayMessage(fmt::format("Could not load disc {}: {}", index + 1, lastError));
+        return false;
+    }
+
+    {
+        std::unique_lock lock{m_context.locks.disc};
+        auto &saturn = *m_context.saturn.instance;
+        // Swap like a player would: open the tray, change the disc, close the tray
+        if (!saturn.IsTrayOpen()) {
+            saturn.OpenTray();
+        }
+        saturn.LoadDisc(std::move(disc));
+        saturn.CloseTray();
+    }
+    m_context.state.discPlaylistIndex = index;
+    m_context.DisplayMessage(fmt::format("Disc {} of {} inserted", index + 1, playlist.size()));
     return true;
 }
 
