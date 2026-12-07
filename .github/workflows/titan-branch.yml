@@ -71,6 +71,10 @@ jobs:
       with:
         name: titan-firmware
         path: firmware/build/titan-ipl.bin
+    - uses: actions/upload-artifact@v4
+      with:
+        name: titan-renderer-smoke-disc
+        path: firmware/tests/bootdisc/build/bootdisc.iso
 
   windows:
     name: Build Windows ${{ matrix.variant.name }}
@@ -204,6 +208,7 @@ jobs:
     - name: Get gamecontrollerdb.txt
       uses: actions/checkout@v4
       with:
+        persist-credentials: false
         repository: mdqinc/SDL_GameControllerDB
         sparse-checkout: |
           gamecontrollerdb.txt
@@ -215,6 +220,11 @@ jobs:
       with:
         name: titan-firmware
         path: firmware-build
+
+    - uses: actions/download-artifact@v4
+      with:
+        name: titan-renderer-smoke-disc
+        path: renderer-smoke
 
     - name: Package
       shell: pwsh
@@ -264,6 +274,11 @@ jobs:
         Push-Location $pkg
         7z a "..\titan-$env:VERSION-$env:ASSET.zip" .
         Pop-Location
+
+    - name: Check renderer comparison coverage
+      shell: pwsh
+      run: >-
+        ./tools/rcompare/ci-smoke.ps1 -Package package -Disc renderer-smoke/bootdisc.iso -Output renderer-check
 
     - uses: actions/upload-artifact@v4
       with:
