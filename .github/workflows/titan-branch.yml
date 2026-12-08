@@ -292,7 +292,7 @@ jobs:
     permissions:
       contents: write
     name: Publish test pre-release
-    if: ${{ !startsWith(github.ref_name, 'validation-') }}
+    if: ${{ !startsWith(github.ref_name, 'validation-') && !startsWith(github.ref_name, 'prototype/') }}
     needs: windows
     runs-on: ubuntu-latest
     env:
