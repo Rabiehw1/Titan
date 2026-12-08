@@ -183,10 +183,10 @@ static const char *demoTextMaterialSymbols =
 
 static const FontDesc fontDescs[] = {
     { .name = "Material Symbols", .license = licenseApache2_0, .url = "https://fonts.google.com/icons",               .fontFn = []() -> FontInfo { return {GetYmirImGuiData()->fonts.sansSerif.regular, 24.0f}; }, .demoText = demoTextMaterialSymbols },
-    { .name = "Spline Sans",      .license = licenseOFL,       .url = "https://github.com/SorkinType/SplineSans",     .fontFn = []() -> FontInfo { return {GetYmirImGuiData()->fonts.sansSerif.regular, 16.0f}; }, .demoText = demoTextStandard },
+    { .name = "Inter",            .license = licenseOFL,       .url = "https://github.com/rsms/inter",                .fontFn = []() -> FontInfo { return {GetYmirImGuiData()->fonts.sansSerif.regular, 16.0f}; }, .demoText = demoTextStandard },
     { .name = "Spline Sans Mono", .license = licenseOFL,       .url = "https://github.com/SorkinType/SplineSansMono", .fontFn = []() -> FontInfo { return {GetYmirImGuiData()->fonts.monospace.regular, 16.0f}; }, .demoText = demoTextStandard },
     { .name = "M PLUS U",         .license = licenseOFL,       .url = "https://github.com/coz-m/MPLUS_FONTS",         .fontFn = []() -> FontInfo { return {GetYmirImGuiData()->fonts.sansSerif.regular, 16.0f}; }, .demoText = demoTextStandardJP },
-    { .name = "Zen Dots",         .license = licenseOFL,       .url = "https://github.com/googlefonts/zen-dots",      .fontFn = []() -> FontInfo { return {GetYmirImGuiData()->fonts.display,           24.0f}; }, .demoText = demoTextStandard },
+    { .name = "Space Grotesk",    .license = licenseOFL,       .url = "https://github.com/floriankarsten/space-grotesk", .fontFn = []() -> FontInfo { return {GetYmirImGuiData()->fonts.display,         24.0f}; }, .demoText = demoTextStandard },
 };
 // clang-format on
 

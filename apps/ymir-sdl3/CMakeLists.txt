@@ -587,11 +587,11 @@ cmrc_add_resource_library(ymir-sdl3-rc
     res/embed/fonts/MaterialSymbolsOutlined_Filled-Regular.ttf
     res/embed/fonts/MPLUSU-Ymir-Bold.ttf
     res/embed/fonts/MPLUSU-Ymir-ExtraBold.ttf
-    res/embed/fonts/SplineSans-Bold.ttf
-    res/embed/fonts/SplineSans-Medium.ttf
+    res/embed/fonts/Inter-Medium.ttf
+    res/embed/fonts/Inter-SemiBold.ttf
+    res/embed/fonts/SpaceGrotesk-Bold.ttf
     res/embed/fonts/SplineSansMono-Bold.ttf
     res/embed/fonts/SplineSansMono-Medium.ttf
-    res/embed/fonts/ZenDots-Regular.ttf
 
     res/embed/images/ymir.png
 )
