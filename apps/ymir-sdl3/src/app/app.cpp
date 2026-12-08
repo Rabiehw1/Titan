@@ -1409,6 +1409,7 @@ void App::RunEmulator() {
     bool gameplayMenuOpen = false;
     bool waitForPadRelease = false;
     int gameplayMenuItem = 0;
+    int previousGameplayMenuItem = -1;
     std::optional<int> gameplayMenuAction;
     bool imguiWantedKeyboardInput = false;
     bool imguiWantedMouseInput = false;
@@ -1573,8 +1574,22 @@ void App::RunEmulator() {
             gameplayMenuOpen = true;
             waitForPadRelease = true;
             gameplayMenuItem = 0;
+            previousGameplayMenuItem = -1;
             gameplayMenuAction.reset();
             inputContext.ResetAllInputs();
+        };
+
+        auto moveGameplayMenu = [&](int dx, int dy) {
+            const int item = gameplayMenuItem;
+            if (dy < 0 && item > 0) {
+                gameplayMenuItem = item == 8 ? 7 : std::max(0, item - 2);
+            } else if (dy > 0 && item < 8) {
+                gameplayMenuItem = item == 0 ? 1 : std::min(8, item + 2);
+            } else if (dx < 0 && item > 0 && item < 8 && item % 2 == 0) {
+                --gameplayMenuItem;
+            } else if (dx > 0 && item > 0 && item < 7 && item % 2 == 1) {
+                ++gameplayMenuItem;
+            }
         };
 
         // Process SDL events
@@ -1593,8 +1608,10 @@ void App::RunEmulator() {
                 (padButton || evt.type == SDL_EVENT_GAMEPAD_AXIS_MOTION)) {
                 if (gameplayMenuOpen && evt.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
                     switch (evt.gbutton.button) {
-                    case SDL_GAMEPAD_BUTTON_DPAD_UP: gameplayMenuItem = std::max(0, gameplayMenuItem - 1); break;
-                    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: gameplayMenuItem = std::min(2, gameplayMenuItem + 1); break;
+                    case SDL_GAMEPAD_BUTTON_DPAD_UP: moveGameplayMenu(0, -1); break;
+                    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: moveGameplayMenu(0, 1); break;
+                    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: moveGameplayMenu(-1, 0); break;
+                    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: moveGameplayMenu(1, 0); break;
                     case SDL_GAMEPAD_BUTTON_SOUTH: gameplayMenuAction = gameplayMenuItem; break;
                     case SDL_GAMEPAD_BUTTON_EAST: gameplayMenuOpen = false; break;
                     default: break;
@@ -1614,8 +1631,10 @@ void App::RunEmulator() {
             if (gameplayMenuOpen && (evt.type == SDL_EVENT_KEY_DOWN || evt.type == SDL_EVENT_KEY_UP)) {
                 if (evt.type == SDL_EVENT_KEY_DOWN && !evt.key.repeat) {
                     switch (evt.key.scancode) {
-                    case SDL_SCANCODE_UP: gameplayMenuItem = std::max(0, gameplayMenuItem - 1); break;
-                    case SDL_SCANCODE_DOWN: gameplayMenuItem = std::min(2, gameplayMenuItem + 1); break;
+                    case SDL_SCANCODE_UP: moveGameplayMenu(0, -1); break;
+                    case SDL_SCANCODE_DOWN: moveGameplayMenu(0, 1); break;
+                    case SDL_SCANCODE_LEFT: moveGameplayMenu(-1, 0); break;
+                    case SDL_SCANCODE_RIGHT: moveGameplayMenu(1, 0); break;
                     case SDL_SCANCODE_RETURN: gameplayMenuAction = gameplayMenuItem; break;
                     case SDL_SCANCODE_ESCAPE: gameplayMenuOpen = false; break;
                     default: break;
@@ -3412,36 +3431,85 @@ void App::RunEmulator() {
                 canSaveFromMenu = m_context.saturn.GetCDInterface().HasDisc();
             }
             const float line = ImGui::GetTextLineHeightWithSpacing();
-            const float width = std::min(line * 19.0f, viewport->WorkSize.x - line);
+            const float width = std::max(1.0f, std::min(line * 39.0f, viewport->WorkSize.x - line));
+            const float height = std::max(1.0f, viewport->WorkSize.y - line);
             ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-            ImGui::SetNextWindowSize(ImVec2(std::max(1.0f, width), 0), ImGuiCond_Always);
-            ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(251, 248, 243, 255));
+            ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0), ImVec2(width, height));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, line * 0.55f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(line * 0.65f, line * 0.65f));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(line * 0.45f, line * 0.4f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, line * 0.3f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(249, 246, 241, 255));
             ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(24, 24, 25, 255));
-            ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32(210, 217, 250, 255));
-            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, IM_COL32(210, 217, 250, 255));
-            ImGui::PushStyleColor(ImGuiCol_HeaderActive, IM_COL32(181, 193, 249, 255));
-            if (ImGui::Begin("Titan###GameplayMenu", nullptr,
-                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
-                                 ImGuiWindowFlags_NoNav)) {
-                ImGui::TextUnformatted("Titan");
-                ImGui::Separator();
+            ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(179, 174, 165, 255));
+            ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(249, 246, 241, 255));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(226, 231, 252, 255));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(210, 218, 252, 255));
+            if (ImGui::Begin("Game menu###GameplayMenu", nullptr,
+                             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
+                                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
+                                 ImGuiWindowFlags_AlwaysAutoResize)) {
+                ImGui::TextUnformatted("Game menu");
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() +
+                                    std::max(0.0f, ImGui::GetContentRegionAvail().x - line));
+                if (ImGui::SmallButton("x##CloseGameMenu")) {
+                    gameplayMenuAction = 0;
+                }
+                ImGui::TextColored(ImVec4(0.4f, 0.4f, 0.4f, 1.0f), "%s",
+                                   m_options.launchedByArcadia ? "ARCADIA / TITAN" : "TITAN");
+
+                const float fullWidth = ImGui::GetContentRegionAvail().x;
+                const float tileWidth = (fullWidth - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
                 const char *const labels[] = {
-                    "Resume Game", "Save State", m_options.launchedByArcadia ? "Return to Library" : "Exit Titan"};
-                for (int item = 0; item < 3; ++item) {
-                    const auto flags = item == 1 && !canSaveFromMenu ? ImGuiSelectableFlags_Disabled : 0;
-                    if (ImGui::Selectable(labels[item], item == gameplayMenuItem, flags, ImVec2(0, line * 1.35f))) {
+                    ICON_MS_PLAY_ARROW "  Resume game", ICON_MS_SAVE "  Save state",
+                    ICON_MS_FOLDER_OPEN "  Load state", ICON_MS_SPORTS_ESPORTS "  Controllers",
+                    ICON_MS_SETTINGS "  Settings", ICON_MS_ALBUM "  Change disc",
+                    ICON_MS_PHOTO_CAMERA "  Screenshot", ICON_MS_RESTART_ALT "  Restart game",
+                    m_options.launchedByArcadia ? ICON_MS_ARROW_BACK_2 "  Return to library" : "Exit Titan"};
+                for (int item = 0; item < 9; ++item) {
+                    if (item == 8) {
+                        ImGui::Spacing();
+                        ImGui::Separator();
+                    } else if (item > 0 && item % 2 == 0) {
+                        ImGui::SameLine();
+                    }
+                    const bool focused = item == gameplayMenuItem;
+                    if (focused) {
+                        ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(15, 35, 173, 255));
+                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(15, 35, 173, 255));
+                        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32_WHITE);
+                    } else if (item == 8) {
+                        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(15, 35, 173, 255));
+                    }
+                    ImGui::BeginDisabled((item == 1 || item == 2) && !canSaveFromMenu);
+                    if (ImGui::Button(labels[item], ImVec2(item == 0 || item == 8 ? fullWidth : tileWidth,
+                                                           line * 2.0f))) {
                         gameplayMenuAction = item;
                     }
+                    ImGui::EndDisabled();
+                    if (focused) {
+                        ImGui::PopStyleColor(3);
+                        if (gameplayMenuItem != previousGameplayMenuItem) {
+                            ImGui::SetScrollHereY();
+                        }
+                    } else if (item == 8) {
+                        ImGui::PopStyleColor();
+                    }
                 }
+                previousGameplayMenuItem = gameplayMenuItem;
             }
             ImGui::End();
-            ImGui::PopStyleColor(5);
+            ImGui::PopStyleColor(6);
+            ImGui::PopStyleVar(6);
         }
 
         if (gameplayMenuAction.has_value()) {
             const int item = *gameplayMenuAction;
             gameplayMenuAction.reset();
-            if (gameplayMenuOpen && (item != 1 || canSaveFromMenu)) {
+            if (gameplayMenuOpen && ((item != 1 && item != 2) || canSaveFromMenu)) {
                 gameplayMenuOpen = false;
                 switch (item) {
                 case 0:
@@ -3450,7 +3518,13 @@ void App::RunEmulator() {
                 case 1:
                     m_saveStateService.SaveSaveStateSlot(m_saveStateService.CurrentSlot());
                     break;
-                case 2: {
+                case 2: m_saveStateService.LoadSaveStateSlot(m_saveStateService.CurrentSlot()); break;
+                case 3: m_windowManagerService.SettingsWindow().OpenTab(ui::SettingsTab::Input); break;
+                case 4: m_windowManagerService.SettingsWindow().OpenTab(ui::SettingsTab::General); break;
+                case 5: m_discService.OpenLoadDiscDialog(); break;
+                case 6: m_context.EnqueueEvent(events::gui::TakeScreenshot()); break;
+                case 7: m_context.EnqueueEvent(events::emu::SoftReset()); break;
+                case 8: {
                     SDL_Event quitEvent{.type = SDL_EVENT_QUIT};
                     SDL_PushEvent(&quitEvent);
                     break;
