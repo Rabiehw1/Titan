@@ -1408,6 +1408,8 @@ void App::RunEmulator() {
 
     bool gameplayMenuOpen = false;
     bool waitForPadRelease = false;
+    constexpr int lastGameplayTile = 8;
+    constexpr int gameplayMenuFooter = lastGameplayTile + 1;
     int gameplayMenuItem = 0;
     int previousGameplayMenuItem = -1;
     std::optional<int> gameplayMenuAction;
@@ -1582,12 +1584,12 @@ void App::RunEmulator() {
         auto moveGameplayMenu = [&](int dx, int dy) {
             const int item = gameplayMenuItem;
             if (dy < 0 && item > 0) {
-                gameplayMenuItem = item == 8 ? 7 : std::max(0, item - 2);
-            } else if (dy > 0 && item < 8) {
-                gameplayMenuItem = item == 0 ? 1 : std::min(8, item + 2);
-            } else if (dx < 0 && item > 0 && item < 8 && item % 2 == 0) {
+                gameplayMenuItem = item == gameplayMenuFooter ? lastGameplayTile - 1 : std::max(0, item - 2);
+            } else if (dy > 0 && item < gameplayMenuFooter) {
+                gameplayMenuItem = item == 0 ? 1 : std::min(gameplayMenuFooter, item + 2);
+            } else if (dx < 0 && item > 0 && item <= lastGameplayTile && item % 2 == 0) {
                 --gameplayMenuItem;
-            } else if (dx > 0 && item > 0 && item < 7 && item % 2 == 1) {
+            } else if (dx > 0 && item > 0 && item < lastGameplayTile && item % 2 == 1) {
                 ++gameplayMenuItem;
             }
         };
@@ -3468,9 +3470,10 @@ void App::RunEmulator() {
                     ICON_MS_FOLDER_OPEN "  Load state", ICON_MS_SPORTS_ESPORTS "  Controllers",
                     ICON_MS_SETTINGS "  Settings", ICON_MS_ALBUM "  Change disc",
                     ICON_MS_PHOTO_CAMERA "  Screenshot", ICON_MS_RESTART_ALT "  Restart game",
+                    ICON_MS_STORAGE "  Manage saves",
                     m_options.launchedByArcadia ? ICON_MS_ARROW_BACK_2 "  Return to library" : "Exit Titan"};
-                for (int item = 0; item < 9; ++item) {
-                    if (item == 8) {
+                for (int item = 0; item <= gameplayMenuFooter; ++item) {
+                    if (item == gameplayMenuFooter) {
                         ImGui::Spacing();
                         ImGui::Separator();
                     } else if (item > 0 && item % 2 == 0) {
@@ -3481,11 +3484,11 @@ void App::RunEmulator() {
                         ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(15, 35, 173, 255));
                         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(15, 35, 173, 255));
                         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32_WHITE);
-                    } else if (item == 8) {
+                    } else if (item == gameplayMenuFooter) {
                         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(15, 35, 173, 255));
                     }
                     ImGui::BeginDisabled((item == 1 || item == 2) && !canSaveFromMenu);
-                    if (ImGui::Button(labels[item], ImVec2(item == 0 || item == 8 ? fullWidth : tileWidth,
+                    if (ImGui::Button(labels[item], ImVec2(item == 0 || item == gameplayMenuFooter ? fullWidth : tileWidth,
                                                            line * 2.0f))) {
                         gameplayMenuAction = item;
                     }
@@ -3495,7 +3498,7 @@ void App::RunEmulator() {
                         if (gameplayMenuItem != previousGameplayMenuItem) {
                             ImGui::SetScrollHereY();
                         }
-                    } else if (item == 8) {
+                    } else if (item == gameplayMenuFooter) {
                         ImGui::PopStyleColor();
                     }
                 }
@@ -3524,7 +3527,10 @@ void App::RunEmulator() {
                 case 5: m_discService.OpenLoadDiscDialog(); break;
                 case 6: m_context.EnqueueEvent(events::gui::TakeScreenshot()); break;
                 case 7: m_context.EnqueueEvent(events::emu::SoftReset()); break;
-                case 8: {
+                case lastGameplayTile:
+                    m_windowManagerService.BackupMemoryManagerWindow().Open = true;
+                    break;
+                case gameplayMenuFooter: {
                     SDL_Event quitEvent{.type = SDL_EVENT_QUIT};
                     SDL_PushEvent(&quitEvent);
                     break;
