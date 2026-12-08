@@ -130,9 +130,11 @@
 
 #include <rtmidi/RtMidi.h>
 
+#include <algorithm>
 #include <clocale>
 #include <mutex>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <thread>
 #include <unordered_map>
@@ -1404,6 +1406,10 @@ void App::RunEmulator() {
     screen.nextFrameTarget = clk::now();
     double avgFrameDelay = 0.0;
 
+    bool gameplayMenuOpen = false;
+    bool waitForPadRelease = false;
+    int gameplayMenuItem = 0;
+    std::optional<int> gameplayMenuAction;
     bool imguiWantedKeyboardInput = false;
     bool imguiWantedMouseInput = false;
 
@@ -1549,9 +1555,74 @@ void App::RunEmulator() {
             screen.frameRequestEvent.Set();
         }
 
+        if (waitForPadRelease && !gameplayMenuOpen) {
+            waitForPadRelease = false;
+            for (const auto &entry : gamepads) {
+                SDL_Gamepad *pad = entry.second;
+                for (int button = 0; button < SDL_GAMEPAD_BUTTON_COUNT; ++button) {
+                    waitForPadRelease |= SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(button));
+                }
+                for (int axis = 0; axis < SDL_GAMEPAD_AXIS_COUNT; ++axis) {
+                    const int value = SDL_GetGamepadAxis(pad, static_cast<SDL_GamepadAxis>(axis));
+                    waitForPadRelease |= value < -8000 || value > 8000;
+                }
+            }
+        }
+
+        auto openGameplayMenu = [&] {
+            gameplayMenuOpen = true;
+            waitForPadRelease = true;
+            gameplayMenuItem = 0;
+            gameplayMenuAction.reset();
+            inputContext.ResetAllInputs();
+        };
+
         // Process SDL events
         SDL_Event evt{};
         while (SDL_PollEvent(&evt)) {
+            // Claim the menu inputs before either ImGui or the Saturn sees them.
+            if (evt.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+                evt.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE &&
+                !gameplayMenuOpen && !inputContext.IsCapturing()) {
+                openGameplayMenu();
+                continue;
+            }
+            const bool padButton = evt.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+                                   evt.type == SDL_EVENT_GAMEPAD_BUTTON_UP;
+            if ((gameplayMenuOpen || waitForPadRelease) &&
+                (padButton || evt.type == SDL_EVENT_GAMEPAD_AXIS_MOTION)) {
+                if (gameplayMenuOpen && evt.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+                    switch (evt.gbutton.button) {
+                    case SDL_GAMEPAD_BUTTON_DPAD_UP: gameplayMenuItem = std::max(0, gameplayMenuItem - 1); break;
+                    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: gameplayMenuItem = std::min(2, gameplayMenuItem + 1); break;
+                    case SDL_GAMEPAD_BUTTON_SOUTH: gameplayMenuAction = gameplayMenuItem; break;
+                    case SDL_GAMEPAD_BUTTON_EAST: gameplayMenuOpen = false; break;
+                    default: break;
+                    }
+                }
+                continue;
+            }
+            if (evt.type == SDL_EVENT_KEY_DOWN && !evt.key.repeat &&
+                evt.key.scancode == SDL_SCANCODE_F2 && !inputContext.IsCapturing()) {
+                if (gameplayMenuOpen) {
+                    gameplayMenuOpen = false;
+                } else {
+                    openGameplayMenu();
+                }
+                continue;
+            }
+            if (gameplayMenuOpen && (evt.type == SDL_EVENT_KEY_DOWN || evt.type == SDL_EVENT_KEY_UP)) {
+                if (evt.type == SDL_EVENT_KEY_DOWN && !evt.key.repeat) {
+                    switch (evt.key.scancode) {
+                    case SDL_SCANCODE_UP: gameplayMenuItem = std::max(0, gameplayMenuItem - 1); break;
+                    case SDL_SCANCODE_DOWN: gameplayMenuItem = std::min(2, gameplayMenuItem + 1); break;
+                    case SDL_SCANCODE_RETURN: gameplayMenuAction = gameplayMenuItem; break;
+                    case SDL_SCANCODE_ESCAPE: gameplayMenuOpen = false; break;
+                    default: break;
+                    }
+                }
+                continue;
+            }
             ImGui_ImplSDL3_ProcessEvent(&evt);
             if (io.WantCaptureKeyboard != imguiWantedKeyboardInput) {
                 imguiWantedKeyboardInput = io.WantCaptureKeyboard;
@@ -3333,6 +3404,60 @@ void App::RunEmulator() {
 
         // ---------------------------------------------------------------------
         // Render window
+
+        bool canSaveFromMenu = false;
+        if (gameplayMenuOpen) {
+            {
+                std::unique_lock lock{m_context.locks.disc};
+                canSaveFromMenu = m_context.saturn.GetCDInterface().HasDisc();
+            }
+            const float line = ImGui::GetTextLineHeightWithSpacing();
+            const float width = std::min(line * 19.0f, viewport->WorkSize.x - line);
+            ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+            ImGui::SetNextWindowSize(ImVec2(std::max(1.0f, width), 0), ImGuiCond_Always);
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(251, 248, 243, 255));
+            ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(24, 24, 25, 255));
+            ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32(210, 217, 250, 255));
+            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, IM_COL32(210, 217, 250, 255));
+            ImGui::PushStyleColor(ImGuiCol_HeaderActive, IM_COL32(181, 193, 249, 255));
+            if (ImGui::Begin("Titan###GameplayMenu", nullptr,
+                             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+                                 ImGuiWindowFlags_NoNav)) {
+                ImGui::TextUnformatted("Titan");
+                ImGui::Separator();
+                const char *const labels[] = {
+                    "Resume Game", "Save State", m_options.launchedByArcadia ? "Return to Library" : "Exit Titan"};
+                for (int item = 0; item < 3; ++item) {
+                    const auto flags = item == 1 && !canSaveFromMenu ? ImGuiSelectableFlags_Disabled : 0;
+                    if (ImGui::Selectable(labels[item], item == gameplayMenuItem, flags, ImVec2(0, line * 1.35f))) {
+                        gameplayMenuAction = item;
+                    }
+                }
+            }
+            ImGui::End();
+            ImGui::PopStyleColor(5);
+        }
+
+        if (gameplayMenuAction.has_value()) {
+            const int item = *gameplayMenuAction;
+            gameplayMenuAction.reset();
+            if (gameplayMenuOpen && (item != 1 || canSaveFromMenu)) {
+                gameplayMenuOpen = false;
+                switch (item) {
+                case 0:
+                    m_context.EnqueueEvent(events::emu::SetPaused(false));
+                    break;
+                case 1:
+                    m_saveStateService.SaveSaveStateSlot(m_saveStateService.CurrentSlot());
+                    break;
+                case 2: {
+                    SDL_Event quitEvent{.type = SDL_EVENT_QUIT};
+                    SDL_PushEvent(&quitEvent);
+                    break;
+                }
+                }
+            }
+        }
 
         ImGui::Render();
 
