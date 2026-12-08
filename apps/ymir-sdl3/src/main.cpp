@@ -57,15 +57,20 @@ int main(int argc, char **argv) {
 #endif
         // Arcadia's shared launcher options (README.md, "Launching, logs and releases"):
         // -config_path is Ymir's --profile, -logs_path is --logs-path.
+        bool arcadiaProfile = false;
+        bool arcadiaLogs = false;
         std::vector<const char *> args(argv, argv + argc);
         for (auto &arg : args) {
             if (std::string_view{arg} == "-config_path" || std::string_view{arg} == "--config_path") {
+                arcadiaProfile = true;
                 arg = "--profile";
             } else if (std::string_view{arg} == "-logs_path" || std::string_view{arg} == "--logs_path") {
+                arcadiaLogs = true;
                 arg = "--logs-path";
             }
         }
         auto result = options.parse(static_cast<int>(args.size()), args.data());
+        progOpts.launchedByArcadia = arcadiaProfile && arcadiaLogs && !progOpts.gameDiscPath.empty();
         if (showHelp) {
             fmt::println("{}", options.help());
             return 0;

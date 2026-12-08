@@ -7,6 +7,7 @@ namespace app {
 struct CommandLineOptions {
     std::filesystem::path gameDiscPath;
     std::filesystem::path profilePath;
+    bool launchedByArcadia = false;
     bool forceUserProfile;
     bool fullScreen;
     bool startPaused;
