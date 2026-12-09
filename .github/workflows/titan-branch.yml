@@ -172,6 +172,7 @@ jobs:
         -DYmir_EXTRA_INLINING=ON
         -DYmir_DEV_BUILD=OFF
         -DYmir_LIBRARY_ONLY=OFF
+        -DTitan_FIRMWARE_TOOLS=ON
         "-DTitan_VERSION=${{ env.VERSION }}"
         "-DTitan_COMMIT=${{ github.sha }}"
         -S ${{ github.workspace }}
@@ -284,6 +285,12 @@ jobs:
       with:
         name: titan-${{ matrix.variant.asset }}
         path: titan-${{ env.VERSION }}-${{ matrix.variant.asset }}.zip
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: titan-firmware-trace-windows
+        path: build/firmware/tools/fwrun.exe
+        if-no-files-found: error
 
   # A pre-release per branch (tag test-<branch>), replaced on every build, so
   # test builds can be downloaded without signing in. Arcadia only installs

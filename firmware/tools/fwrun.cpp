@@ -227,12 +227,15 @@ int main(int argc, char **argv) {
     std::string discPath, pngPath;
     std::vector<std::pair<uint32_t, uint32_t>> peeks;
     unsigned frames = 120;
+    unsigned smpcTraceFrom = ~0u;
     uint32_t traceLo = 0, traceHi = 0, traceCount = 0;
     for (int i = 2; i + 1 < argc; i += 2) {
         if (!std::strcmp(argv[i], "--disc")) {
             discPath = argv[i + 1];
         } else if (!std::strcmp(argv[i], "--frames")) {
             frames = std::stoul(argv[i + 1]);
+        } else if (!std::strcmp(argv[i], "--smpc-trace-from")) {
+            smpcTraceFrom = std::stoul(argv[i + 1]);
         } else if (!std::strcmp(argv[i], "--png")) {
             pngPath = argv[i + 1];
         } else if (!std::strcmp(argv[i], "--calls")) {
@@ -391,6 +394,18 @@ int main(int argc, char **argv) {
         for (unsigned f = 0; f < frames; f++) {
             g_frameNo = f;
             saturn->RunFrame();
+            if (f >= smpcTraceFrom) {
+                auto &bus = saturn->mainBus;
+                const auto byte = [&](uint32_t addr) { return unsigned(bus.Peek<uint8_t>(addr)); };
+                const auto word = [&](uint32_t addr) { return bus.Peek<uint32_t>(addr); };
+                std::printf("SMPC %u PC=%08X SR=%02X SF=%02X IREG=%02X/%02X/%02X OREG=%02X/%02X/%02X/%02X "
+                            "IMS=%08X IST=%08X VEC47=%08X RAM=%08X/%08X/%08X/%08X\n",
+                            f, saturn->masterSH2.GetProbe().PC(), byte(0x20100061), byte(0x20100063),
+                            byte(0x20100001), byte(0x20100003), byte(0x20100005),
+                            byte(0x20100021), byte(0x20100023), byte(0x20100025), byte(0x20100027),
+                            word(0x25FE00A0), word(0x25FE00A4), word(0x0600011C),
+                            word(0x06023748), word(0x0602374C), word(0x060237D0), word(0x0602380C));
+            }
             if (g_watch) {
                 saturn->masterSH2.AddWatchpoint(g_watch, g_watchFlags);
                 saturn->slaveSH2.AddWatchpoint(g_watch, g_watchFlags);
