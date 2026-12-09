@@ -213,6 +213,20 @@ static void boot_disc(void)
         /* Hand over with interrupts off and every SCU source masked; the
          * program sets up its own. */
         sr_set(0xF0);
+
+        /* Initialize the SMPC status before the game's first INTBACK.
+         * SETSMEM marks the saved data valid. Read it first so existing
+         * persistent settings survive the handoff. */
+        REG8(SMPC_IREG(0)) = 1;
+        REG8(SMPC_IREG(1)) = 0;
+        REG8(SMPC_IREG(2)) = 0xF0;
+        smpc_command(SMPC_INTBACK);
+        for (unsigned i = 0; i < 4; ++i) {
+            REG8(SMPC_IREG(i)) = REG8(SMPC_OREG(12 + i));
+        }
+        smpc_command(SMPC_SETSMEM);
+        smpc_command(SMPC_RESENAB);
+        REG32(SCU_IST) = ~(1u << 7); /* clear the status request's SMPC interrupt */
         titan_jump(VAR_STACK_M, IP_ADDRESS + 0x100);
     }
 }

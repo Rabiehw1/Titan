@@ -61,12 +61,17 @@
 
 /* --- SMPC (Ymir smpc.cpp) -------------------------------------------- */
 #define SMPC_COMREG  0x2010001Fu
+#define SMPC_IREG(n) (0x20100001u + 2u * (n))
+#define SMPC_OREG(n) (0x20100021u + 2u * (n))
 #define SMPC_SF      0x20100063u
 #define SMPC_SSHON   0x02
 #define SMPC_SSHOFF  0x03
 #define SMPC_SNDOFF  0x07
 #define SMPC_CKCHG352 0x0E
 #define SMPC_CKCHG320 0x0F
+#define SMPC_INTBACK  0x10
+#define SMPC_SETSMEM  0x17
+#define SMPC_RESENAB  0x19
 
 /* --- SCU (Ymir scu.cpp) ---------------------------------------------- */
 #define SCU_IMS      0x25FE00A0u
