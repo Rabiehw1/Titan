@@ -73,8 +73,8 @@ inline GUIEvent SwitchGraphicsBackend(gfx::Backend backend, std::optional<gfx::A
             .value = GraphicsBackendParams{.backend = backend, .adapter = adapter}};
 }
 
-inline GUIEvent FitWindowToScreen() {
-    return {.type = GUIEvent::Type::FitWindowToScreen};
+inline GUIEvent FitWindowToScreen(uint32 scale = 0) {
+    return {.type = GUIEvent::Type::FitWindowToScreen, .value = scale};
 }
 
 inline GUIEvent ApplyFullscreenMode() {

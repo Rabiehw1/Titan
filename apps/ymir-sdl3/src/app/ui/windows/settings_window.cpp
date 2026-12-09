@@ -2,12 +2,158 @@
 
 #include <app/imgui_data.hpp>
 
-using namespace ymir;
+#include <algorithm>
+#include <array>
+#include <string_view>
+#include <utility>
 
 namespace app::ui {
 
-SettingsWindow::SettingsWindow(SharedContext &context)
+namespace {
+
+struct Category {
+    SettingsCategory id;
+    const char *label;
+};
+
+constexpr std::array kCategories{
+    Category{SettingsCategory::GameDisc, "Game & disc"},
+    Category{SettingsCategory::Emulation, "Emulation"},
+    Category{SettingsCategory::Saves, "Saves & storage"},
+    Category{SettingsCategory::Video, "Video & window"},
+    Category{SettingsCategory::Controllers, "Controllers & hotkeys"},
+    Category{SettingsCategory::Audio, "Audio"},
+    Category{SettingsCategory::Hardware, "Saturn hardware"},
+    Category{SettingsCategory::Debugger, "Tools & debugger"},
+    Category{SettingsCategory::General, "General & help"},
+};
+
+SettingsCategory CategoryFor(SettingsTab tab) {
+    switch (tab) {
+    case SettingsTab::Input:
+    case SettingsTab::Hotkeys: return SettingsCategory::Controllers;
+    case SettingsTab::Video: return SettingsCategory::Video;
+    case SettingsTab::Audio: return SettingsCategory::Audio;
+    case SettingsTab::System:
+    case SettingsTab::IPL:
+    case SettingsTab::Cartridge:
+    case SettingsTab::CDBlock:
+    case SettingsTab::Tweaks: return SettingsCategory::Hardware;
+    case SettingsTab::General:
+    case SettingsTab::GUI: return SettingsCategory::General;
+    case SettingsTab::None: return SettingsCategory::GameDisc;
+    }
+    return SettingsCategory::GameDisc;
+}
+
+} // namespace
+
+SettingsCommandList::SettingsCommandList(const std::vector<std::string> &path, bool focusFirstItem)
+    : m_path(path)
+    , m_focusFirstItem(focusFirstItem) {}
+
+SettingsCommandList::~SettingsCommandList() {
+    EndGrid();
+}
+
+void SettingsCommandList::EndGrid() {
+    if (m_gridOpen) {
+        ImGui::EndTable();
+        m_gridOpen = false;
+    }
+}
+
+void SettingsCommandList::Group(const char *label) {
+    if (Visible()) {
+        EndGrid();
+        ImGui::Spacing();
+        ImGui::SeparatorText(label);
+    }
+}
+
+void SettingsCommandList::Text(const char *text) {
+    if (Visible()) {
+        EndGrid();
+        ImGui::TextWrapped("%s", text);
+    }
+}
+
+bool SettingsCommandList::Tile(const char *label, const char *shortcut, const char *hint, bool selected, bool enabled) {
+    if (!Visible()) {
+        return false;
+    }
+    if (!m_gridOpen) {
+        const int columns = ImGui::GetContentRegionAvail().x >= 28.0f * ImGui::GetFontSize() ? 2 : 1;
+        const std::string id = "commands" + std::to_string(m_gridIndex++);
+        m_gridOpen = ImGui::BeginTable(id.c_str(), columns, ImGuiTableFlags_SizingStretchSame);
+        if (!m_gridOpen) {
+            return false;
+        }
+    }
+    ImGui::TableNextColumn();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const auto &style = ImGui::GetStyle();
+    const bool clipped = ImGui::CalcTextSize(label, nullptr, true).x + 2 * style.FramePadding.x > width;
+    if (m_focusFirstItem && enabled) {
+        ImGui::SetKeyboardFocusHere();
+        m_focusFirstItem = false;
+    }
+    if (selected) {
+        ImGui::PushStyleColor(ImGuiCol_Button, style.Colors[ImGuiCol_Header]);
+    }
+    ImGui::BeginDisabled(!enabled);
+    const bool pressed = ImGui::Button(label, ImVec2(width, ImGui::GetFrameHeight() * 1.45f));
+    ImGui::EndDisabled();
+    if (selected) {
+        ImGui::PopStyleColor();
+    }
+    if (((clipped || (shortcut && *shortcut) || hint) && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ||
+        (clipped && ImGui::IsItemFocused())) {
+        const auto text = std::string_view(label).substr(0, std::string_view(label).find("##"));
+        ImGui::SetTooltip("%.*s%s%s%s%s", static_cast<int>(text.size()), text.data(), shortcut && *shortcut ? "\n" : "",
+                          shortcut ? shortcut : "", hint ? "\n" : "", hint ? hint : "");
+    }
+    return pressed;
+}
+
+bool SettingsCommandList::Item(const char *label, const char *shortcut, bool selected, bool enabled) {
+    return Tile(label, shortcut, nullptr, selected, enabled);
+}
+
+bool SettingsCommandList::Toggle(const char *label, const char *shortcut, bool *value, bool enabled) {
+    const std::string caption = std::string(label) + (*value ? "  [On]###" : "  [Off]###") + label;
+    if (Tile(caption.c_str(), shortcut, nullptr, *value, enabled)) {
+        *value = !*value;
+        return true;
+    }
+    return false;
+}
+
+bool SettingsCommandList::BeginPage(const char *label) {
+    if (Visible()) {
+        const std::string caption = std::string(label) + "  >###" + label;
+        if (Item(caption.c_str())) {
+            m_nextPage = label;
+        }
+        return false;
+    }
+    if (m_path[m_depth] != label) {
+        return false;
+    }
+    ++m_depth;
+    ImGui::PushID(label);
+    return true;
+}
+
+void SettingsCommandList::EndPage() {
+    EndGrid();
+    ImGui::PopID();
+    --m_depth;
+}
+
+SettingsWindow::SettingsWindow(SharedContext &context, DrawCommands drawCommands)
     : WindowBase(context)
+    , m_drawCommands(std::move(drawCommands))
     , m_generalSettingsView(context)
     , m_guiSettingsView(context)
     , m_hotkeysSettingsView(context)
@@ -19,88 +165,151 @@ SettingsWindow::SettingsWindow(SharedContext &context)
     , m_cartSettingsView(context)
     , m_cdblockSettingsView(context)
     , m_tweaksSettingsView(context) {
-
     m_windowConfig.name = "Settings";
+    m_windowConfig.flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking;
+    m_windowConfig.allowClosingWithGamepad = false;
+}
+
+void SettingsWindow::OpenHub() {
+    OpenTab(SettingsTab::None);
 }
 
 void SettingsWindow::OpenTab(SettingsTab tab) {
     Open = true;
+    m_category = CategoryFor(tab);
     m_selectedTab = tab;
+    m_commandPath.clear();
+    m_focusCategory = tab == SettingsTab::None;
+    m_focusPage = false;
     RequestFocus();
 }
 
 void SettingsWindow::PrepareWindow() {
-    auto *vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Appearing,
-                            ImVec2(0.5f, 0.5f));
-
-    const YmirImGuiData *imguiData = GetYmirImGuiData();
-    const ImVec2 minSize(500 * imguiData->displayScale, 300 * imguiData->displayScale);
-    const ImVec2 maxSize(1000 * imguiData->displayScale, 900 * imguiData->displayScale);
-    ImGui::SetNextWindowSizeConstraints(minSize, maxSize);
+    const auto *viewport = ImGui::GetMainViewport();
+    const float scale = GetYmirImGuiData()->displayScale;
+    const ImVec2 available(std::max(1.0f, viewport->WorkSize.x - 12.0f * scale),
+                           std::max(1.0f, viewport->WorkSize.y - 12.0f * scale));
+    ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(std::min(880.0f * scale, available.x), std::min(540.0f * scale, available.y)),
+                             ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints(
+        ImVec2(std::min(380.0f * scale, available.x), std::min(240.0f * scale, available.y)), available);
 }
 
 void SettingsWindow::DrawContents() {
-    auto tabFlag = [&](SettingsTab tab) {
-        if (m_selectedTab == tab) {
-            return ImGuiTabItemFlags_SetSelected;
-        } else {
-            return ImGuiTabItemFlags_None;
-        }
-    };
-
-    m_windowConfig.allowClosingWithGamepad = true;
-    if (ImGui::BeginTabBar("settings_tabs")) {
-        if (ImGui::BeginTabItem("General", nullptr, tabFlag(SettingsTab::General))) {
-            m_generalSettingsView.Display();
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("GUI", nullptr, tabFlag(SettingsTab::GUI))) {
-            m_guiSettingsView.Display();
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Hotkeys", nullptr, tabFlag(SettingsTab::Hotkeys))) {
-            m_hotkeysSettingsView.Display();
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("System", nullptr, tabFlag(SettingsTab::System))) {
-            m_systemSettingsView.Display();
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("IPL (BIOS)", nullptr, tabFlag(SettingsTab::IPL))) {
-            m_iplSettingsView.Display();
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Input", nullptr, tabFlag(SettingsTab::Input))) {
-            // m_windowConfig.allowClosingWithGamepad = false;
-            m_inputSettingsView.Display();
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Video", nullptr, tabFlag(SettingsTab::Video))) {
-            m_videoSettingsView.Display();
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Audio", nullptr, tabFlag(SettingsTab::Audio))) {
-            m_audioSettingsView.Display();
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Cartridge", nullptr, tabFlag(SettingsTab::Cartridge))) {
-            m_cartSettingsView.Display();
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("CD Block", nullptr, tabFlag(SettingsTab::CDBlock))) {
-            m_cdblockSettingsView.Display();
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Tweaks", nullptr, tabFlag(SettingsTab::Tweaks))) {
-            m_tweaksSettingsView.Display();
-            ImGui::EndTabItem();
-        }
-
-        ImGui::EndTabBar();
+    m_hasFocus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows | ImGuiFocusedFlags_NoPopupHierarchy);
+    const float scale = GetYmirImGuiData()->displayScale;
+    const ImVec2 available = ImGui::GetContentRegionAvail();
+    const float footerHeight = ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
+    const float height = std::max(1.0f, available.y - footerHeight);
+    if (available.x >= 580.0f * scale) {
+        DrawCategories(192.0f * scale, height);
+        ImGui::SameLine();
+        DrawPage(height);
+    } else {
+        const float categoriesHeight = height * 0.36f;
+        DrawCategories(0.0f, categoriesHeight);
+        DrawPage(std::max(1.0f, height - categoriesHeight - ImGui::GetStyle().ItemSpacing.y));
     }
+    ImGui::Separator();
+    ImGui::TextDisabled("D-pad  Move    A  Select    B  Back");
 
-    m_selectedTab = SettingsTab::None;
+    if (m_hasFocus && !ImGui::IsAnyItemActive() && !m_context.inputContext.IsCapturing() &&
+        (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
+        GoBack();
+    }
+}
+
+void SettingsWindow::DrawCategories(float width, float height) {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_TitleBg));
+    if (ImGui::BeginChild("Categories", ImVec2(width, height),
+                          ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened)) {
+        for (const auto &[category, label] : kCategories) {
+            const bool current = category == m_category;
+            if (current && m_focusCategory) {
+                ImGui::SetKeyboardFocusHere();
+                m_focusCategory = false;
+            }
+            if (ImGui::Selectable(label, current, ImGuiSelectableFlags_None,
+                                  ImVec2(0.0f, ImGui::GetFrameHeight()))) {
+                m_category = category;
+                m_selectedTab = SettingsTab::None;
+                m_commandPath.clear();
+                m_focusPage = ImGui::GetIO().NavVisible;
+            }
+        }
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
+void SettingsWindow::DrawPage(float height) {
+    const auto &category = *std::ranges::find(kCategories, m_category, &Category::id);
+    ImGui::PushID(static_cast<int>(m_category));
+    ImGui::PushID(static_cast<int>(m_selectedTab));
+    for (const auto &page : m_commandPath) {
+        ImGui::PushID(page.c_str());
+    }
+    const size_t pathDepth = m_commandPath.size();
+    bool goBack = false;
+    std::string nextPage;
+    if (ImGui::BeginChild("Page", ImVec2(0.0f, height), ImGuiChildFlags_NavFlattened)) {
+        if (m_selectedTab != SettingsTab::None || !m_commandPath.empty()) {
+            goBack = ImGui::SmallButton("Back");
+            ImGui::SameLine();
+        }
+        ImGui::TextUnformatted(m_commandPath.empty() ? category.label : m_commandPath.back().c_str());
+        if (m_selectedTab == SettingsTab::None) {
+            ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
+            {
+                SettingsCommandList commands(m_commandPath, std::exchange(m_focusPage, false));
+                m_drawCommands(m_category, commands);
+                nextPage = commands.TakeNextPage();
+            }
+            ImGui::PopStyleVar();
+        } else {
+            DrawPreferences();
+        }
+    }
+    ImGui::EndChild();
+    for (size_t i = 0; i < pathDepth + 2; ++i) {
+        ImGui::PopID();
+    }
+    if (goBack) {
+        GoBack();
+    } else if (!nextPage.empty()) {
+        m_commandPath.push_back(std::move(nextPage));
+        m_focusPage = true;
+    }
+}
+
+void SettingsWindow::DrawPreferences() {
+    switch (m_selectedTab) {
+    case SettingsTab::General: m_generalSettingsView.Display(); break;
+    case SettingsTab::GUI: m_guiSettingsView.Display(); break;
+    case SettingsTab::Hotkeys: m_hotkeysSettingsView.Display(); break;
+    case SettingsTab::System: m_systemSettingsView.Display(); break;
+    case SettingsTab::IPL: m_iplSettingsView.Display(); break;
+    case SettingsTab::Input: m_inputSettingsView.Display(); break;
+    case SettingsTab::Video: m_videoSettingsView.Display(); break;
+    case SettingsTab::Audio: m_audioSettingsView.Display(); break;
+    case SettingsTab::Cartridge: m_cartSettingsView.Display(); break;
+    case SettingsTab::CDBlock: m_cdblockSettingsView.Display(); break;
+    case SettingsTab::Tweaks: m_tweaksSettingsView.Display(); break;
+    case SettingsTab::None: break;
+    }
+}
+
+void SettingsWindow::GoBack() {
+    if (!m_commandPath.empty()) {
+        m_commandPath.pop_back();
+        m_focusPage = true;
+    } else if (m_selectedTab != SettingsTab::None) {
+        m_selectedTab = SettingsTab::None;
+        m_focusPage = true;
+    } else {
+        Open = false;
+    }
 }
 
 } // namespace app::ui

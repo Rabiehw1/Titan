@@ -79,7 +79,7 @@ struct GUIEvent {
         SetProcessPriority,    // Uses bool
         SwitchGraphicsBackend, // Uses GraphicsBackendParams
 
-        FitWindowToScreen,
+        FitWindowToScreen, // Uses uint32 (0 to fit at the current scale)
         ApplyFullscreenMode,
 
         RebindInputs,

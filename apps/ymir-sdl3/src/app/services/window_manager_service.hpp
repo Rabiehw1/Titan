@@ -29,7 +29,7 @@ namespace app::services {
 /// @brief Manages settings, debugger windows, and modal popups.
 class WindowManagerService {
 public:
-    explicit WindowManagerService(SharedContext &context, Settings &settings);
+    WindowManagerService(SharedContext &context, Settings &settings, ui::SettingsWindow::DrawCommands drawSettings);
     ~WindowManagerService() = default;
 
     WindowManagerService(const WindowManagerService &) = delete;
@@ -66,7 +66,7 @@ public:
     /// @brief Closes the currently active generic modal.
     void CloseGenericModal();
 
-    // Windows (used in menu bar bindings / callbacks)
+    // Windows used by Settings and input callbacks
     ui::SystemStateWindow &SystemStateWindow() {
         return m_systemStateWindow;
     }

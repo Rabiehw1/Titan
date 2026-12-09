@@ -61,6 +61,12 @@ private:
     std::chrono::steady_clock::time_point m_mouseHideTime;
 
     void RunEmulator();
+    void DrawSettingsCommands(ui::SettingsCategory category, ui::SettingsCommandList &commands);
+
+    bool m_settingsOpenedFromGameMenu = false;
+#if Ymir_ENABLE_IMGUI_DEMO
+    bool m_showImGuiDemoWindow = false;
+#endif
 
     void StartEmulatorThread();
     void StopEmulatorThread();

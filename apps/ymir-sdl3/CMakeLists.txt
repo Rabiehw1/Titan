@@ -5,6 +5,7 @@ add_executable(ymir-sdl3
 
     src/app/app.cpp
     src/app/app.hpp
+    src/app/settings_commands.cpp
     src/app/audio_system.cpp
     src/app/audio_system.hpp
     src/app/cmdline_opts.hpp
