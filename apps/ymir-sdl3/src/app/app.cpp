@@ -2383,7 +2383,8 @@ void App::RunEmulator() {
                 ImGui::PopStyleVar();
                 if (ImGui::MenuItem(ICON_MS_SETTINGS " Settings",
                                     input::ToShortcut(inputContext, actions::general::OpenSettings).c_str())) {
-                    m_settingsOpenedFromGameMenu = false;
+                    m_settingsOpenedFromGameMenu |= gameplayMenuOpen;
+                    gameplayMenuOpen = false;
                     settingsWindow.OpenHub();
                 }
                 ImGui::EndMainMenuBar();
