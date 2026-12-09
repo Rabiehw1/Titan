@@ -18,13 +18,28 @@
 
 #include <imgui.h>
 
+#include <SDL3/SDL_timer.h>
+
 #include <algorithm>
+#include <atomic>
+#include <cstdlib>
 #include <cmath>
 #include <limits>
 
 using clk = std::chrono::steady_clock;
 
 namespace app::services {
+
+namespace {
+// This validation build compares keyboard J and Xbox A, both mapped to
+// Saturn A on the test profile. The low bit identifies the input source.
+std::atomic<uint64_t> pendingAPress{0};
+
+bool TraceControllerTiming() {
+    static const bool enabled = std::getenv("TITAN_INPUT_TIMING") != nullptr;
+    return enabled;
+}
+} // namespace
 
 InputService::InputService(SharedContext &context, Settings &settings, InputServiceCallbacks callbacks)
     : m_context(context)
@@ -340,8 +355,21 @@ InputService::InputService(SharedContext &context, Settings &settings, InputServ
         using Button = ymir::peripheral::Button;
 
         auto registerButton = [&](input::Action action, Button button) {
-            inputContext.SetButtonHandler(action, [=](void *context, const input::InputElement &, bool actuated) {
+            inputContext.SetButtonHandler(action, [=, this](void *context, const input::InputElement &element,
+                                                               bool actuated) {
                 auto &input = *reinterpret_cast<SharedContext::ControlPadInput *>(context);
+                if (button == Button::A && &input == &m_context.controlPadInputs[0] && TraceControllerTiming()) {
+                    if (actuated && (input.buttons & Button::A) != Button::None) {
+                        const uint64_t source = element.type == input::InputElement::Type::KeyCombo ? 0 : 1;
+                        pendingAPress.store((SDL_GetTicksNS() << 1) | source);
+                    } else if (!actuated) {
+                        const uint64_t unread = pendingAPress.exchange(0);
+                        if (unread != 0) {
+                            fmt::println(stderr, "[input timing] {} released before Saturn read A",
+                                         (unread & 1) ? "controller" : "keyboard");
+                        }
+                    }
+                }
                 if (actuated) {
                     input.buttons &= ~button;
                 } else {
@@ -959,6 +987,17 @@ void InputService::ReadPeripheral(ymir::peripheral::PeripheralReport &report) {
     switch (report.type) {
     case ymir::peripheral::PeripheralType::ControlPad:
         report.report.controlPad.buttons = m_context.controlPadInputs[port - 1].buttons;
+        if constexpr (port == 1) {
+            if (TraceControllerTiming() &&
+                (report.report.controlPad.buttons & ymir::peripheral::Button::A) == ymir::peripheral::Button::None) {
+                const uint64_t press = pendingAPress.exchange(0);
+                if (press != 0) {
+                    const double elapsedMs = static_cast<double>(SDL_GetTicksNS() - (press >> 1)) / 1e6;
+                    fmt::println(stderr, "[input timing] {} to Saturn A read: {:.2f} ms",
+                                 (press & 1) ? "controller" : "keyboard", elapsedMs);
+                }
+            }
+        }
         break;
     case ymir::peripheral::PeripheralType::AnalogPad: //
     {
