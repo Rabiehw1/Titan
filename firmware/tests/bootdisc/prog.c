@@ -10,7 +10,8 @@
  * [9] backup library: internal device entry (device << 16 | partitions)
  * [10] backup library results: status, write, read, verify (one byte each)
  * [11] backup library: files listed by dir  [12] read-back matched (1)
- * [13] the VDP2 register image buffer at *0x06000260 holds what was written */
+ * [13] the VDP2 register image buffer at *0x06000260 holds what was written
+ * [14] the slave stack pointer before entering C */
 
 
 
@@ -65,7 +66,9 @@ static void vblank(void)
     RESULTS[0]++;
 }
 
-static void slave(void)
+extern void slave_entry(void);
+
+void slave(void)
 {
     for (;;) {
         RESULTS[2] = 0x5A7E0001;
@@ -116,7 +119,7 @@ void start(void)
     ((void (*)(uint32_t))BIOS_FN(0x06000340))(0xBFFE);              /* SYS_SETSCUIM */
 
     if (TEST_SLAVE) {
-        ((void (*)(uint32_t, fn_t))BIOS_FN(0x06000310))(0x94, slave); /* slave entry */
+        ((void (*)(uint32_t, fn_t))BIOS_FN(0x06000310))(0x94, slave_entry); /* slave entry */
         smpc(0x02);                                                     /* SSHON */
     }
 

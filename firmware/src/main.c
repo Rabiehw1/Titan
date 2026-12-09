@@ -205,7 +205,7 @@ static void boot_disc(void)
         }
         const uint32_t stack_s = be32(ip + SYSID_STACK_S);
         VAR_STACK_M = stack_m ? stack_m : TITAN_STACK_TOP;
-        VAR_STACK_S = stack_s ? stack_s : 0x06001E00u;
+        VAR_STACK_S = stack_s ? stack_s : TITAN_SLAVE_STACK_TOP;
         log_value("start", IP_ADDRESS + 0x100);
         log_enable(0);
         cd_handoff();
@@ -225,7 +225,7 @@ void titan_main(void)
     log_enable(1);
     log_line("Titan firmware");
     VAR_STACK_M = TITAN_STACK_TOP;
-    VAR_STACK_S = 0x06001E00u;
+    VAR_STACK_S = TITAN_SLAVE_STACK_TOP;
     titan_services_init();
     smpc_command(SMPC_SSHOFF);
 

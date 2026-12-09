@@ -4,7 +4,7 @@
 # Usage: run_bootdisc.sh <fwrun> <titan-ipl.bin> <bootdisc.iso>
 set -eu
 fwrun=$1 ipl=$2 disc=$3
-out=$("$fwrun" "$ipl" --disc "$disc" --frames 300 --peek 06003F00:14 --peek 06000CF0:3 --peek 06000D00:9)
+out=$("$fwrun" "$ipl" --disc "$disc" --frames 300 --peek 06003F00:15 --peek 06000CF0:3 --peek 06000D00:9)
 echo "$out"
 results=$(echo "$out" | sed -n 's/^06003F00: //p')
 faults=$(echo "$out" | sed -n 's/^06000CF0: //p')
@@ -26,8 +26,29 @@ check "$2" 00000000 "backup library status, write, read and verify succeed"
 check "$3" 00000001 "backup library lists the saved file"
 check "$4" 00000001 "backup library reads back what was written"
 check "$5" 00001234 "VDP2 register image buffer is writable RAM"
+check "$6" 06002E00 "slave CPU started on the header’s stack"
 set -- $(echo "$out" | sed -n 's/^06000D00: //p')
 check "$1" 00000002 "two trap records"
 check "$2 $4 $5" "000005E4 00000011 00000022" "ROM trap record (address, arguments)"
 check "$6 $8 $9" "06000360 00000033 00000044" "RAM trap record (address, arguments)"
+# Exercise the hardware defaults independently of titles' own stack addresses.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+python3 - "$disc" "$tmp/default-stacks.iso" <<'PY'
+import pathlib
+import sys
+
+disc = bytearray(pathlib.Path(sys.argv[1]).read_bytes())
+assert disc.startswith(b"SEGA SEGASATURN ")
+disc[0xE8:0xF0] = bytes(8)
+pathlib.Path(sys.argv[2]).write_bytes(disc)
+PY
+out=$("$fwrun" "$ipl" --disc "$tmp/default-stacks.iso" --frames 300 --peek 06003F00:15 --peek 06000CF0:3)
+echo "$out"
+set -- $(echo "$out" | sed -n 's/^06003F00: //p')
+check "$2" 600DF00D "default stacks reached the main loop"
+check "$3" 5A7E0001 "default stacks reached the slave entry"
+check "$6" 06001FFC "default master stack"
+check "${15}" 06001000 "default slave stack"
+check "$(echo "$out" | sed -n 's/^06000CF0: //p')" "00000000 00000000 00000000" "no CPU faults with default stacks"
 exit $fail

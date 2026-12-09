@@ -47,10 +47,13 @@
 /* Titan's private work area (its own layout, not an interface). */
 #define TITAN_SCU_HANDLERS  0x06000C00u /* 32 handler pointers */
 #define TITAN_VARS          0x06000C80u
-#define TITAN_BUP_TABLE     0x06000E40u /* backup library function table */
-#define TITAN_VDP2_IMAGE    0x06000E80u /* VDP2 register image (0x120 bytes) */
+#define TITAN_BUP_TABLE     0x06000960u /* backup library function table */
+#define TITAN_VDP2_IMAGE    0x06000840u /* VDP2 register image (0x120 bytes) */
 #define TITAN_VDP2_IMAGE_SIZE 0x120u
+/* The default slave stack occupies 0x06000E00-0x06000FFF.
+ * The master uses 0x06001000-0x06001FFF. Both grow downward. */
 #define TITAN_STACK_TOP     0x06002000u
+#define TITAN_SLAVE_STACK_TOP 0x06001000u
 
 /* Where homebrew and games are loaded (libyaul's ip.x and yaul.x). */
 #define IP_ADDRESS          0x06002000u

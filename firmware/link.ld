@@ -7,8 +7,9 @@ ENTRY(_titan_reset)
 MEMORY
 {
     rom  (rx)  : ORIGIN = 0x00000000, LENGTH = 512K
-    /* Firmware variables; 0x06001800-0x06002000 is the boot stack. */
-    ram  (rwx) : ORIGIN = 0x06001000, LENGTH = 0x800
+    /* Private globals after the VDP2 and backup tables, before SCU priorities.
+     * Neither default SH-2 stack can grow into this area. */
+    ram  (rwx) : ORIGIN = 0x060009A0, LENGTH = 0xE0
 }
 
 SECTIONS

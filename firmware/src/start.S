@@ -64,7 +64,7 @@ _titan_reset:
 .Lbcr1:         .long 0xFFFFFFE0
 .Lslave_bit:    .long 0x00008000
 .Lstack:        .long 0x06002000
-.Lstack_slave:  .long 0x06001800
+.Lstack_slave:  .long 0x06001000 /* separate from the running master stack */
 .Lvbr_master:   .long 0x06000000
 .Lvbr_slave:    .long 0x06000400
 .Lmain:         .long _titan_main

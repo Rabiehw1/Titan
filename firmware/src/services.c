@@ -17,21 +17,22 @@ typedef void (*handler_t)(void);
 
 extern const uint8_t titan_ram_trap_stubs[];
 
-/* Trap records (start.S): a count at 0x06000D00, then up to 16 entries of
+/* Trap records (start.S): a count at 0x06000D00, then up to 15 entries of
  * (entry address, caller, first argument, second argument). Repeats of the
  * same address and caller are recorded once. Titan's titan.log lists them. */
 #define TRAP_COUNT ((volatile uint32_t *)UNCACHED(0x06000D00u))
 #define TRAP_LIST  ((volatile uint32_t *)UNCACHED(0x06000D04u))
+#define TRAP_CAPACITY 15u /* records end below the slave stack at 0x06000E00 */
 
 void titan_trap_record(uint32_t address, uint32_t caller, uint32_t arg0, uint32_t arg1)
 {
     const uint32_t n = *TRAP_COUNT;
-    for (uint32_t i = 0; i < n && i < 16; i++) {
+    for (uint32_t i = 0; i < n && i < TRAP_CAPACITY; i++) {
         if (TRAP_LIST[i * 4] == address && TRAP_LIST[i * 4 + 1] == caller) {
             return;
         }
     }
-    if (n >= 16) {
+    if (n >= TRAP_CAPACITY) {
         return;
     }
     TRAP_LIST[n * 4 + 0] = address;

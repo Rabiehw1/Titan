@@ -93,6 +93,7 @@ observation in Titan (the game and what it did).
 | Priority table at 0x06000A80: 32 entries, SR mask in the upper half, SCU mask (sign-extended) in the lower | libyaul `scu/ic.h` (API documentation). Titan's default entries and nesting are its own design |
 | "Do nothing" handler at 0x0600083C | libyaul `bios-internal.h` |
 | Semaphore bytes at 0x06000B00 (TAS.B) | libyaul `cpu/sync.h` |
+| Default master stack 0x06001000–0x06001FFF and default slave stack 0x06000E00–0x06000FFF when their System ID fields are zero | [Saturn boot system specifications, STACK-M and STACK-S](https://www.infochunk.com/saturn/segahtml_en/prgg/sofg/disc/hon/p04_10.htm) |
 | Slave entry: vector 0x94 (0x06000250), set with SETSINT before SMPC SSHON | libyaul `cpu/intc.h`, `cpu_dual.c` |
 | Restart entry at ROM 0x00000420 | libyaul `bios.h` (`bios_execute`) |
 | Backup library: 0x06000358 points to the initialize call (library buffer, work area, device table); afterwards 0x06000354 points to the function table: a reserved word, then select partition, format, status, write, read, delete, dir, verify, date get, date set. Argument order, the directory and status structures and the status codes 0-8 | libyaul `bup/bup.h`, `bup/bup.c` (API documentation and wrappers) |
