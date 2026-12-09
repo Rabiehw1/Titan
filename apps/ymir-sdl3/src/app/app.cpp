@@ -78,8 +78,6 @@
 #include "app.hpp"
 #include "session.hpp"
 
-#include "actions.hpp"
-
 #include <ymir/ymir.hpp>
 
 #include <ymir/sys/saturn.hpp>
@@ -102,7 +100,6 @@
 #include <app/services/gfx/gfx_adapters.hpp>
 
 #include <app/input/input_backend_sdl3.hpp>
-#include <app/input/input_utils.hpp>
 
 #include <app/ui/fonts/IconsMaterialSymbols.h>
 
@@ -734,9 +731,6 @@ void App::RunEmulator() {
 
         // Compute initial window size if not loaded from persistent state
         if (initGeometry) {
-            // This is equivalent to ImGui::GetFrameHeight() without requiring a window
-            const float menuBarHeight = (16.0f + style.FramePadding.y * 2.0f) * m_imguiData.displayScale;
-
             const auto &videoSettings = settings.video;
             const bool forceAspectRatio = videoSettings.forceAspectRatio;
             const Ratio forcedAspect = videoSettings.forcedAspect;
@@ -779,7 +773,7 @@ void App::RunEmulator() {
             windowX = SDL_WINDOWPOS_CENTERED;
             windowY = SDL_WINDOWPOS_CENTERED;
             windowWidth = scaledWidth;
-            windowHeight = scaledHeight + menuBarHeight;
+            windowHeight = scaledHeight;
         }
 
         // Assume the following calls succeed
@@ -2341,9 +2335,7 @@ void App::RunEmulator() {
         ImGui::NewFrame();
         io.KeyRepeatDelay = keyRepeatDelay;
 
-        // In PhysicalMouse mode, automatically release all mice if any ImGui window gains focus
-        // NOTE: ImGui::IsWindowFocused(ImGuiFocusedFlags_AnyWindow) cannot be used becaused the application always
-        // starts with main menu bar focused
+        // In PhysicalMouse mode, release the mice when ImGui captures keyboard input.
         if (settings.input.mouse.captureMode == Settings::Input::Mouse::CaptureMode::PhysicalMouse &&
             io.WantCaptureKeyboard && m_mouseCaptureService.IsPhysicalMouseCapturedOrActive()) {
             m_mouseCaptureService.ReleaseAllMice();
@@ -2351,50 +2343,7 @@ void App::RunEmulator() {
 
         auto *viewport = ImGui::GetMainViewport();
 
-        const bool drawMainMenu = [&] {
-            // Always draw main menu bar in windowed mode
-            if (!fullScreen) {
-                return true;
-            }
-
-            // -- Full screen mode --
-
-            // Always show main menu bar if some ImGui element is focused
-            if (io.NavActive || ImGui::IsAnyItemFocused()) {
-                return true;
-            }
-
-            // Hide main menu bar if mouse is hidden
-            if (hideMouse) {
-                return false;
-            }
-
-            const float mousePosY = io.MousePos.y;
-            const float vpTopQuarter =
-                viewport->Pos.y + std::min(viewport->Size.y * 0.25f, 120.0f * m_imguiData.displayScale);
-
-            // Show menu bar if mouse is in the top quarter of the screen (minimum of 120 scaled pixels) and visible
-            return mousePosY <= vpTopQuarter;
-        }();
-
-        if (drawMainMenu) {
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-            if (ImGui::BeginMainMenuBar()) {
-                ImGui::PopStyleVar();
-                if (ImGui::MenuItem(ICON_MS_SETTINGS " Settings",
-                                    input::ToShortcut(inputContext, actions::general::OpenSettings).c_str())) {
-                    m_settingsOpenedFromGameMenu |= gameplayMenuOpen;
-                    gameplayMenuOpen = false;
-                    settingsWindow.OpenHub();
-                }
-                ImGui::EndMainMenuBar();
-            } else {
-                ImGui::PopStyleVar();
-            }
-        }
-
         {
-            ImGuiViewport *viewport = ImGui::GetMainViewport();
             ImGui::SetNextWindowPos(viewport->WorkPos);
             ImGui::SetNextWindowSize(viewport->WorkSize);
             ImGui::SetNextWindowViewport(viewport->ID);
@@ -2971,8 +2920,6 @@ void App::RunEmulator() {
             const bool horzDisplay = videoSettings.rotation == Settings::Video::DisplayRotation::Normal ||
                                      videoSettings.rotation == Settings::Video::DisplayRotation::_180;
 
-            float menuBarHeight = drawMainMenu ? ImGui::GetFrameHeight() : 0.0f;
-
             // Get window size
             int ww, wh;
             SDL_GetWindowSize(screen.window, &ww, &wh);
@@ -2982,11 +2929,7 @@ void App::RunEmulator() {
             const float pixelDensity = SDL_GetWindowPixelDensity(screen.window);
             ww *= pixelDensity;
             wh *= pixelDensity;
-
-            menuBarHeight *= pixelDensity;
 #endif
-
-            wh -= menuBarHeight;
 
             double baseWidth =
                 forceAspectRatio ? forcedAspect.MulCeil(screen.height * screen.scaleY) : screen.width * screen.scaleX;
@@ -3058,7 +3001,7 @@ void App::RunEmulator() {
 
                 int dx = scaledWidth - ww;
                 int dy = scaledHeight - wh;
-                SDL_SetWindowSize(screen.window, scaledWidth, scaledHeight + menuBarHeight);
+                SDL_SetWindowSize(screen.window, scaledWidth, scaledHeight);
 
                 int nwx = std::max(wx - dx / 2, wbt);
                 int nwy = std::max(wy - dy / 2, wbl);
@@ -3090,7 +3033,7 @@ void App::RunEmulator() {
                                .w = (float)(screen.width * screen.fbScale),
                                .h = (float)(screen.height * screen.fbScale)};
             gfx::FRect dstRect{.x = floorf(slackX * 0.5f),
-                               .y = floorf(slackY * 0.5f + menuBarHeight),
+                               .y = floorf(slackY * 0.5f),
                                .w = (float)scaledWidth,
                                .h = (float)scaledHeight};
             m_graphicsService.DrawTextureRotated(dispTexture, srcRect, dstRect, rotAngle);
