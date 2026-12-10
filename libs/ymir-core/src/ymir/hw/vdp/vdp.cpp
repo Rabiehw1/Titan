@@ -788,6 +788,13 @@ void VDP::BeginHPhaseActiveDisplay() {
 void VDP::BeginHPhaseRightBorder() {
     devlog::trace<grp::hphase>("(VCNT = {:3d})  Entering right border phase", m_state.regs2.VCNT);
 
+    // Send VBlank OUT on the last line before HBlank IN. The SCU resets
+    // Timer 0 before counting the HBlank, and the VDP1 swap follows at HBlank end.
+    if (m_state.VPhase == VerticalPhase::LastLine) {
+        devlog::trace<grp::intr>("## VBlank OUT");
+        m_cbVBlankStateChange(false);
+    }
+
     devlog::trace<grp::intr_hb>("## HBlank IN {:3d}", m_state.regs2.VCNT);
 
     m_state.regs2.TVSTAT.HBLANK = 1;
@@ -932,14 +939,11 @@ void VDP::BeginVPhaseTopBorder() {
 void VDP::BeginVPhaseLastLine() {
     devlog::trace<grp::vphase>("(VCNT = {:3d})  Entering last line phase", m_state.regs2.VCNT);
 
-    devlog::trace<grp::intr>("## VBlank OUT");
-
     devlog::trace<grp::vdp2_render>("Begin VDP2 frame, VDP1 framebuffer {}", m_state.fbIndex.display);
 
     m_renderer->VDP2BeginFrame();
 
     m_state.regs2.TVSTAT.VBLANK = 0;
-    m_cbVBlankStateChange(false);
 }
 
 void VDP::VDP1SwapFramebuffer() {
