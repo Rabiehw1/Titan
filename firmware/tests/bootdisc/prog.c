@@ -54,6 +54,8 @@ static void bup_test(void)
     ((void (*)(void *, void *, struct bup_config *))BIOS_FN(0x06000358))(lib, work, devs);
     RESULTS[9] = ((uint32_t)devs[0].device << 16) | devs[0].partitions;
     bup_fn *t = *(bup_fn **)0x06000354;
+    RESULTS[18] = (uint32_t)t[1](0, 0) | ((uint32_t)t[1](0, 1) << 8) |
+                  ((uint32_t)t[1](0, 2) << 16) | ((uint32_t)t[1](1, 0) << 24);
     uint32_t st[6];
     const int32_t s_status = t[3](0, 100, st);
     uint8_t data[100], back[100];

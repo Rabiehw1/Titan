@@ -240,7 +240,9 @@ static uint16_t display_blocks(uint32_t size)
 
 static int32_t bup_select_partition(int32_t device, uint16_t partition)
 {
-    return device == 0 && partition == 0 ? BUP_OK : BUP_NON;
+    /* Internal memory has one volume. Some callers pass the partition
+     * count reported by BUP_Init instead of its zero-based index. */
+    return device == 0 && partition <= 1 ? BUP_OK : BUP_NON;
 }
 
 static int32_t bup_format(int32_t device)
