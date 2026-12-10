@@ -4,7 +4,7 @@
 # Usage: run_bootdisc.sh <fwrun> <titan-ipl.bin> <bootdisc.iso>
 set -eu
 fwrun=$1 ipl=$2 disc=$3
-out=$("$fwrun" "$ipl" --disc "$disc" --frames 300 --pad 1 --peek 06003F00:34 --peek 06000CF0:3 --peek 06000D00:9)
+out=$("$fwrun" "$ipl" --disc "$disc" --frames 300 --pad 1 --peek 06003F00:35 --peek 06000CF0:3 --peek 06000D00:9)
 echo "$out"
 results=$(echo "$out" | sed -n 's/^06003F00: //p')
 faults=$(echo "$out" | sed -n 's/^06000CF0: //p')
