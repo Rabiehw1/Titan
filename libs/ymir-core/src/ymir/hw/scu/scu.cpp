@@ -1067,7 +1067,9 @@ void SCU::RunDMA(uint64 cycles) {
                 } else {
                     ch.intrDelay = 33;
                 }
-                ch.intrDelay += std::min(AdjustZeroSizeXferCount(level, ch.xferCount) >> 4u, 32u);
+                ch.intrDelay += util::AddressInRange<0x580'0000, 0x58F'FFFF>(ch.srcAddr)
+                                    ? AdjustZeroSizeXferCount(level, ch.xferCount) / 2
+                                    : std::min(AdjustZeroSizeXferCount(level, ch.xferCount) >> 4u, 32u);
             } else {
                 TriggerDMAEnd(level);
             }
@@ -1243,7 +1245,7 @@ FORCE_INLINE T SCU::ReadReg(uint32 address) {
             uint32 value = 0;
             // bit::deposit_into<0>(value, m_dsp.dmaRun); // TODO: is this correct?
             // bit::deposit_into<1>(value, m_dsp.dmaStandby?);
-            bit::deposit_into<4>(value, m_dmaChannels[0].active);
+            bit::deposit_into<4>(value, m_dmaChannels[0].active || m_dmaChannels[0].intrDelay > 0);
             // TODO: bit 5: DMA0 standby
             bit::deposit_into<8>(value, m_dmaChannels[1].active);
             // TODO: bit 9: DMA1 standby
