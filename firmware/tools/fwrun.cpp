@@ -363,7 +363,7 @@ int main(int argc, char **argv) {
     saturn->configuration.system.emulateSH2Cache = g_cache;
     saturn->configuration.cdblock.readSpeedFactor = uint8_t(g_cdSpeed);
     saturn->configuration.system.sh2ClockFactor =
-        ymir::Ratio::FromPercentage(g_sh2Speed);
+        Ratio::FromPercentage(g_sh2Speed);
     if (g_singleThread) {
         saturn->configuration.swRenderer.threadedVDP1 = false;
         saturn->configuration.swRenderer.threadedVDP2 = false;
