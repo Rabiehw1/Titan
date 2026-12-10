@@ -761,7 +761,13 @@ FORCE_INLINE void VDP::IncrementVCounter() {
 
         m_state.VPhase = static_cast<VerticalPhase>(nextPhase);
         switch (m_state.VPhase) {
-        case VerticalPhase::Active: BeginVPhaseActiveDisplay(); break;
+        case VerticalPhase::Active:
+            BeginVPhaseActiveDisplay();
+            // The SCU sees VBlank OUT at the start of the first displayed line.
+            // At this point VCNT has wrapped and the VDP1 framebuffer has switched.
+            devlog::trace<grp::intr>("## VBlank OUT");
+            m_cbVBlankStateChange(false);
+            break;
         case VerticalPhase::BottomBorder: BeginVPhaseBottomBorder(); break;
         case VerticalPhase::BlankingAndSync: BeginVPhaseBlankingAndSync(); break;
         case VerticalPhase::VCounterSkip: BeginVPhaseVCounterSkip(); break;
@@ -932,14 +938,11 @@ void VDP::BeginVPhaseTopBorder() {
 void VDP::BeginVPhaseLastLine() {
     devlog::trace<grp::vphase>("(VCNT = {:3d})  Entering last line phase", m_state.regs2.VCNT);
 
-    devlog::trace<grp::intr>("## VBlank OUT");
-
     devlog::trace<grp::vdp2_render>("Begin VDP2 frame, VDP1 framebuffer {}", m_state.fbIndex.display);
 
     m_renderer->VDP2BeginFrame();
 
     m_state.regs2.TVSTAT.VBLANK = 0;
-    m_cbVBlankStateChange(false);
 }
 
 void VDP::VDP1SwapFramebuffer() {
