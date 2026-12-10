@@ -102,6 +102,7 @@ struct CDLog : ymir::debug::ICDBlockTracer {
 };
 
 bool g_pad = false;
+bool g_cache = false;
 
 // Scripted pad input: presses of `buttons` from `frame` for `length` frames.
 struct Press {
@@ -274,6 +275,8 @@ int main(int argc, char **argv) {
             const size_t c = v.rfind(':');
             g_shotPrefix = v.substr(0, c);
             g_shotEvery = unsigned(std::stoul(v.substr(c + 1)));
+        } else if (!std::strcmp(argv[i], "--cache")) {
+            g_cache = std::atoi(argv[i + 1]) != 0;
         } else if (!std::strcmp(argv[i], "--pad")) {
             g_pad = std::atoi(argv[i + 1]) != 0;
         } else if (!std::strcmp(argv[i], "--events")) {
@@ -338,6 +341,7 @@ int main(int argc, char **argv) {
         saturn->SMPC.GetPeripheralPort1().SetPeripheralReportCallback({nullptr, PadReport});
         saturn->SMPC.GetPeripheralPort1().ConnectControlPad();
     }
+    saturn->configuration.system.emulateSH2Cache = g_cache;
     saturn->Reset(true);
     if (traceCount > 0) {
         auto &p = saturn->masterSH2.GetProbe();
@@ -420,6 +424,12 @@ int main(int argc, char **argv) {
     }
 
     auto &probe = saturn->masterSH2.GetProbe();
+    auto &statusCPU = saturn->masterSH2.GetProbe();
+    auto &statusSCU = saturn->SCU.GetProbe();
+    std::printf("SR=%08X VBR=%08X IMS=%08X IST=%08X timer0=%04X/%04X IRQ=%02X/%02X\n", statusCPU.SR().u32,
+                statusCPU.VBR(), statusSCU.GetInterruptMask().u32, statusSCU.GetInterruptStatus().u32,
+                statusSCU.GetTimer0Counter(), statusSCU.GetTimer0Compare(), statusSCU.GetPendingInterruptIndex(),
+                statusSCU.GetPendingInterruptLevel());
     std::printf("frames: %u (rendered %u)\n", frames, g_frame.count);
     std::printf("master PC=%08X PR=%08X SP=%08X\n", probe.PC(), probe.PR(), probe.R(15));
     for (int r = 0; r < 15; r += 4) {
