@@ -249,17 +249,19 @@ void titan_main(void)
     boot_disc();
 }
 
-/* The slave CPU starts here after the program turns it on (SMPC SSHON). It
- * runs the entry the program set with SYS_SETSINT(0x94, entry), on the
- * IP's slave stack. */
+/* Software can install the SSHON entry in the slave FRT capture vector
+ * with SYS_SETSINT(0x164, entry) or a direct write. Also accept the older
+ * 0x94 entry convention. The IP supplies the initial slave stack. */
 void titan_slave_main(void)
 {
-    volatile uint32_t *entry = (volatile uint32_t *)UNCACHED(BIOS_SLAVE_ENTRY);
     titan_cpu_interrupts_init();
     for (;;) {
-        const uint32_t e = *entry;
-        if (e != 0 && e != BIOS_DEFAULT_HDLR) {
-            titan_jump(VAR_STACK_S, e);
+        uint32_t entry = REG32(UNCACHED(BIOS_SLAVE_VECTOR));
+        if (entry == 0 || entry == BIOS_DEFAULT_HDLR) {
+            entry = REG32(UNCACHED(BIOS_SLAVE_ENTRY));
+        }
+        if (entry != 0 && entry != BIOS_DEFAULT_HDLR) {
+            titan_jump(VAR_STACK_S, entry);
         }
     }
 }

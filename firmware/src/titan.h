@@ -26,7 +26,8 @@
 #define VEC_SLAVE           0x06000400u /* slave VBR */
 #define BIOS_PERSISTENT     0x06000210u /* power-persistent bytes */
 #define BIOS_VDP2_IMAGE     0x06000260u /* -> VDP2 register image buffer */
-#define BIOS_SLAVE_ENTRY    0x06000250u /* vector 0x94: slave entry point */
+#define BIOS_SLAVE_ENTRY    0x06000250u /* legacy vector index 0x94 */
+#define BIOS_SLAVE_VECTOR   (VEC_SLAVE + 0x64u * 4u) /* vector index 0x164 from master */
 #define BIOS_CD_PLAYER      0x0600026Cu /* -> run the CD player */
 #define BIOS_CHGUIPR        0x06000280u /* -> set SCU priority table */
 #define BIOS_CDINIT2        0x0600029Cu /* -> complete CD initialization */

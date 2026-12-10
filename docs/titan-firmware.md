@@ -94,6 +94,7 @@ observation in Titan (the game and what it did).
 | Priority table at 0x06000A80: 32 entries, SR mask in the upper half, SCU mask (sign-extended) in the lower | libyaul `scu/ic.h` (API documentation). Titan's default entries and nesting are its own design |
 | "Do nothing" handler at 0x0600083C | libyaul `bios-internal.h` |
 | Semaphore bytes at 0x06000B00 (TAS.B) | libyaul `cpu/sync.h` |
+| Slave startup accepts the 0x164 entry at 0x06000590 and the older 0x94 vector index | [Sega Saturn Dual CPU User’s Guide, §4.3](https://antime.kapsi.fi/sega/files/ST-202-R1-120994.pdf#page=8) and [Saturn Technical Bulletins](https://www.jo-engine.org/upload/files/SEGA/ST-TECH-1-41.pdf#page=91) |
 | Default master stack 0x06001000–0x06001FFF and default slave stack 0x06000E00–0x06000FFF when their System ID fields are zero | [Saturn boot system specifications, STACK-M and STACK-S](https://www.infochunk.com/saturn/segahtml_en/prgg/sofg/disc/hon/p04_10.htm) |
 | SH-2 on-chip SCI, FRT, WDT, DMA, and division interrupt vector defaults and FRT priority | Sega's [Saturn System Library User's Guide](https://antime.kapsi.fi/sega/files/ST-162-R1-092994.pdf), section 1.1; register layout from Titan's SH-2 interrupt controller |
 | Slave entry: vector 0x94 (0x06000250), set with SETSINT before SMPC SSHON | libyaul `cpu/intc.h`, `cpu_dual.c` |

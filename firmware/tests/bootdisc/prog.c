@@ -107,6 +107,13 @@ void slave(void)
     }
 }
 
+static void direct_slave(void)
+{
+    for (;;) {
+        RESULTS[25] = 0x5A7E0164;
+    }
+}
+
 static void smpc(uint8_t cmd)
 {
     volatile uint8_t *sf = (volatile uint8_t *)0x20100063, *com = (volatile uint8_t *)0x2010001F;
@@ -232,6 +239,11 @@ void start(void)
     if (TEST_SLAVE) {
         ((void (*)(uint32_t, fn_t))BIOS_FN(0x06000310))(0x94, slave_entry); /* slave entry */
         smpc(0x02);                                                     /* SSHON */
+        while (RESULTS[2] != 0x5A7E0001) {
+        }
+        smpc(0x03); /* SSHOFF */
+        *(volatile fn_t *)0x26000590 = direct_slave;
+        smpc(0x02);
     }
 
     __asm__ volatile("ldc %0, sr" : : "r"(0u)); /* interrupts on */
