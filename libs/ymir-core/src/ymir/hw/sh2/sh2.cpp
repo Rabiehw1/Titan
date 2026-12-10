@@ -521,7 +521,7 @@ FLATTEN uint64 SH2::Step() {
     m_cyclesExecuted = 0; // so that AdvanceWDT/FRT sync to the scheduler time
     AdvanceWDT<false>();
     AdvanceFRT<false>();
-    m_cyclesExecuted = InterpretNext<debug, emulateCache>();
+    m_cyclesExecuted += InterpretNext<debug, emulateCache>();
     AdvanceDMA<debug, emulateCache>(m_cyclesExecuted);
     return m_cyclesExecuted;
 }
@@ -674,6 +674,16 @@ T SH2::MemRead(uint32 address) {
                         if (IsValidCacheWay(way)) {
                             // Fill line
                             const uint32 baseAddress = address & ~0xF;
+                            if constexpr (instrFetch) {
+                                // The instruction already accounts for one core cycle. Charge the
+                                // remaining bus time for the entire 16-byte fetch on a miss.
+                                const uint32 physical = baseAddress & 0x7FFFFFF;
+                                const bool workRamHigh = physical >= 0x6000000;
+                                const uint64 fillCycles = workRamHigh
+                                                              ? 7
+                                                              : 4 * m_bus.GetAccessCycles<uint32, false>(physical);
+                                m_cyclesExecuted += fillCycles - 1;
+                            }
                             for (uint32 offset = 0; offset < 16; offset += 4) {
                                 const uint32 addressInc = (address + 4 + offset) & 0xC;
                                 const uint32 memValue = m_bus.Read<uint32>((baseAddress + addressInc) & 0x7FFFFFF);
