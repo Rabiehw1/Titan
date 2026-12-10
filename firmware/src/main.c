@@ -249,16 +249,15 @@ void titan_main(void)
     boot_disc();
 }
 
-/* Software can install the SSHON entry in the slave FRT capture vector
- * with SYS_SETSINT(0x164, entry) or a direct write. Also accept the older
- * 0x94 entry convention. The IP supplies the initial slave stack. */
+/* The legacy SSHON entry is independent of the slave FRT interrupt vector.
+ * If there is no 0x94 entry, use the initial FRT entry convention. */
 void titan_slave_main(void)
 {
     titan_cpu_interrupts_init();
     for (;;) {
-        uint32_t entry = REG32(UNCACHED(BIOS_SLAVE_VECTOR));
+        uint32_t entry = REG32(UNCACHED(BIOS_SLAVE_ENTRY));
         if (entry == 0 || entry == BIOS_DEFAULT_HDLR) {
-            entry = REG32(UNCACHED(BIOS_SLAVE_ENTRY));
+            entry = REG32(UNCACHED(BIOS_SLAVE_VECTOR));
         }
         if (entry != 0 && entry != BIOS_DEFAULT_HDLR) {
             titan_jump(VAR_STACK_S, entry);

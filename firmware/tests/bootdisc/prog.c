@@ -369,13 +369,15 @@ void start(void)
     ((void (*)(uint32_t))BIOS_FN(0x06000340))(0xBFFE);              /* SYS_SETSCUIM */
 
     if (TEST_SLAVE) {
-        ((void (*)(uint32_t, fn_t))BIOS_FN(0x06000310))(0x94, slave_entry); /* slave entry */
+        /* The FRT can already have a handler when SSHON uses the 0x94 entry. */
+        *(volatile fn_t *)0x26000590 = direct_slave;
+        set_vector(0x94, slave_entry);
         smpc(0x02);                                                     /* SSHON */
         while (RESULTS[2] != 0x5A7E0001) {
         }
         smpc(0x03); /* SSHOFF */
-        *(volatile fn_t *)0x26000590 = direct_slave;
-        smpc(0x02);
+        set_vector(0x94, 0);
+        smpc(0x02); /* With no 0x94 entry, boot the direct slave vector. */
     }
 
     __asm__ volatile("ldc %0, sr" : : "r"(0u)); /* interrupts on */
