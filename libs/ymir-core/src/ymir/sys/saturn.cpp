@@ -1,3 +1,5 @@
+#include <cstdlib>
+
 #include <ymir/sys/saturn.hpp>
 
 #include <ymir/db/game_db.hpp>
@@ -782,6 +784,29 @@ void Saturn::ConfigureAccessCycles(bool fastTimings) {
         // mainBus.SetAccessCycles(0x5E0'0000, 0x5FB'FFFF, 40, 40, 40, 40, 40, 40); // VDP2 VRAM, CRAM, registers
         // mainBus.SetAccessCycles(0x5FE'0000, 0x5FE'FFFF, 8, 8, 8, 8, 8, 8);       // SCU registers
         // mainBus.SetAccessCycles(0x600'0000, 0x7FF'FFFF, 8, 8, 8, 8, 8, 8);       // High Work RAM
+        // Diagnostic timings, never enabled in a released build.
+        const auto timing = [](const char *name) -> uint32 {
+            if (const char *value = std::getenv(name)) {
+                return static_cast<uint32>(std::strtoul(value, nullptr, 10));
+            }
+            return 0;
+        };
+        if (const uint32 cost = timing("TITAN_PROBE_WRAM_CYCLES")) {
+            mainBus.SetAccessCycles(0x600'0000, 0x7FF'FFFF, cost, cost, cost, cost, cost, cost);
+        }
+        if (const uint32 cost = timing("TITAN_PROBE_SCUREG_CYCLES")) {
+            mainBus.SetAccessCycles(0x5FE'0000, 0x5FE'FFFF, cost, cost, cost, cost, cost, cost);
+        }
+        if (const uint32 cost = timing("TITAN_PROBE_SMPCR_CYCLES")) {
+            mainBus.SetAccessCycles(0x010'0000, 0x017'FFFF, cost, cost, cost, cost, cost * 2, cost * 2);
+        }
+        if (const uint32 cost = timing("TITAN_PROBE_VDPREG_WRITE_CYCLES")) {
+            mainBus.SetAccessCycles(0x5D0'0000, 0x5D7'FFFF, 14, cost, 14, cost, 14, cost);
+            mainBus.SetAccessCycles(0x5F8'0000, 0x5FB'FFFF, 20, cost, 20, cost, 20, cost);
+        }
+        if (const uint32 cost = timing("TITAN_PROBE_IPL_CYCLES")) {
+            mainBus.SetAccessCycles(0x000'0000, 0x00F'FFFF, cost, cost, cost, cost, cost * 2, cost * 2);
+        }
     }
 }
 
