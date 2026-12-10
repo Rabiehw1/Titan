@@ -215,22 +215,26 @@ static void sys_cd_player(void)
     titan_reboot();
 }
 
-handler_t titan_scu_prepare(uint32_t index)
+handler_t titan_scu_prepare(uint32_t index, volatile uint32_t *saved_mask)
 {
     const uint32_t priority = PRIORITIES[index];
     const int32_t during = (int16_t)(priority & 0xFFFF);
     const handler_t handler = (handler_t)SCU_HANDLERS[index];
+    const uint32_t saved = REG32(BIOS_SCUIM);
+    const uint32_t active = saved | (uint32_t)during;
 
-    REG32(SCU_IMS) = REG32(BIOS_SCUIM) | (uint32_t)during;
+    *saved_mask = saved;
+    REG32(BIOS_SCUIM) = active;
+    REG32(SCU_IMS) = active;
     sr_set((priority >> 16) & 0xF0);
     return handler;
 }
 
-void titan_scu_finish(void)
+void titan_scu_finish(uint32_t saved_mask)
 {
     sr_set(0xF0);
-    /* The program may have changed its mask inside the handler. */
-    REG32(SCU_IMS) = REG32(BIOS_SCUIM);
+    REG32(BIOS_SCUIM) = saved_mask;
+    REG32(SCU_IMS) = saved_mask;
 }
 void smpc_command(uint8_t command)
 {

@@ -113,34 +113,34 @@ _titan_scu_stub_\n:
     mov.l   r1, @-r15
     mov.l   r2, @-r15
     mov.l   r3, @-r15
+    add     #-4, r15            /* Previous SCU mask lives at frame offset 24. */
     mov.l   r4, @-r15
     mov.l   r5, @-r15
     mov.l   r6, @-r15
     mov.l   r7, @-r15
     sts.l   pr, @-r15
-    sts.l   mach, @-r15
-    sts.l   macl, @-r15
+    stc.l   gbr, @-r15
     mov     r0, r4
+    mov     r15, r5
     mov.l   .Lscu_prepare, r1
     jsr     @r1
-    nop
+    add     #24, r5
     tst     r0, r0
     bt      .Lscu_restore
-    /* A handler may switch tasks. Keep the saved register frame as the
-     * only stack state that crosses the callback, including its return. */
+    /* Thread schedulers can replace this frame while handling VBlank. */
     jsr     @r0
     nop
 .Lscu_restore:
     mov.l   .Lscu_finish, r1
     jsr     @r1
-    nop
-    lds.l   @r15+, macl
-    lds.l   @r15+, mach
+    mov.l   @(24,r15), r4
+    ldc.l   @r15+, gbr
     lds.l   @r15+, pr
     mov.l   @r15+, r7
     mov.l   @r15+, r6
     mov.l   @r15+, r5
     mov.l   @r15+, r4
+    add     #4, r15
     mov.l   @r15+, r3
     mov.l   @r15+, r2
     mov.l   @r15+, r1
