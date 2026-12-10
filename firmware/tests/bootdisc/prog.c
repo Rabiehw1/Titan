@@ -85,9 +85,17 @@ static void vblank(void)
 
 extern void slave_entry(void);
 
+static __attribute__((interrupt_handler)) void slave_timer(void)
+{
+}
+
 void slave(void)
 {
     RESULTS[17] = vector_defaults();
+    ((void (*)(uint32_t, fn_t))BIOS_FN(0x06000310))(0x65, slave_timer);
+    fn_t (*get_vector)(uint32_t) = (fn_t (*)(uint32_t))BIOS_FN(0x06000314);
+    RESULTS[21] = get_vector(0x65) == slave_timer && get_vector(0x165) == slave_timer &&
+                  *(volatile uint32_t *)0x06000194 == 0x0600083C;
     for (;;) {
         RESULTS[2] = 0x5A7E0001;
     }
@@ -168,8 +176,10 @@ void start(void)
     }
 
     if (TEST_CLOCK) {
+        ((void (*)(uint32_t))BIOS_FN(0x06000340))(0xBFFE);
         ((void (*)(uint32_t))BIOS_FN(0x06000320))(1); /* SYS_CHGSYSCK: 352 */
         RESULTS[3] = *(volatile uint32_t *)0x26000324;
+        RESULTS[22] = *(volatile uint32_t *)0x25FE00A0;
     }
 
     ((void (*)(uint32_t, fn_t))BIOS_FN(0x06000300))(0x40, vblank); /* SYS_SETUINT */

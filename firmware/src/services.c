@@ -99,33 +99,34 @@ static handler_t sys_getuint(uint32_t vector)
     return (handler_t)(h ? h : BIOS_DEFAULT_HDLR);
 }
 
-/* SYS_SETSINT: set a CPU vector directly; the handler ends with rte.
- * Vectors 0x100 and up are the slave CPU's. 0 means the default handler:
- * the SCU dispatch for master SCU vectors, "do nothing" otherwise. */
+/* Ordinary vector numbers use the calling CPU's vector base. The 0x100
+ * offset also lets the master install handlers in the slave table. */
+static volatile uint32_t *interrupt_vectors(uint32_t vector)
+{
+    uint32_t vbr;
+    __asm__ volatile("stc vbr, %0" : "=r"(vbr));
+    return vector >= 0x100 ? VECTORS_SLAVE : (volatile uint32_t *)vbr;
+}
+
+/* SYS_SETSINT handlers return with rte. Passing 0 restores the default. */
 static void sys_setsint(uint32_t vector, handler_t handler)
 {
+    if (vector >= 0x200) {
+        return;
+    }
+    volatile uint32_t *table = interrupt_vectors(vector);
     uint32_t value = handler ? (uint32_t)handler : BIOS_DEFAULT_HDLR;
-    /* 0 on a master SCU vector puts back the firmware's SCU dispatch, so a
-     * handler set with SYS_SETUINT keeps working (Herc's Adventures sets
-     * one, then resets the CPU vector with 0, and waits for it to run). */
-    if (!handler && vector >= 0x40 && vector <= 0x5F) {
+    /* Restore the master SCU dispatch so a previously registered
+     * SYS_SETUINT handler keeps working. */
+    if (!handler && table == VECTORS_MASTER && vector >= 0x40 && vector <= 0x5F) {
         value = titan_scu_stubs[scu_index(vector)];
     }
-    if (vector >= 0x100) {
-        if (vector - 0x100 < 0x100) {
-            VECTORS_SLAVE[vector - 0x100] = value;
-        }
-    } else {
-        VECTORS_MASTER[vector] = value;
-    }
+    table[vector & 0xFF] = value;
 }
 
 static handler_t sys_getsint(uint32_t vector)
 {
-    if (vector >= 0x100) {
-        return (handler_t)VECTORS_SLAVE[(vector - 0x100) & 0xFF];
-    }
-    return (handler_t)VECTORS_MASTER[vector & 0xFF];
+    return (handler_t)interrupt_vectors(vector)[vector & 0xFF];
 }
 
 static uint32_t sys_tassem(uint32_t index)
@@ -174,6 +175,9 @@ static void sys_chgsysck(uint32_t mode)
     smpc_command(SMPC_SSHOFF);
     smpc_command(mode ? SMPC_CKCHG352 : SMPC_CKCHG320);
     REG32(BIOS_SYSCK) = mode ? 1 : 0;
+    /* Clock changes reset the SCU. Restore the application's mask before
+     * lowering the SH-2 interrupt level. */
+    REG32(SCU_IMS) = REG32(BIOS_SCUIM);
     sr_set(sr);
 }
 

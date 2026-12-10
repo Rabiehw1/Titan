@@ -4,7 +4,7 @@
 # Usage: run_bootdisc.sh <fwrun> <titan-ipl.bin> <bootdisc.iso>
 set -eu
 fwrun=$1 ipl=$2 disc=$3
-out=$("$fwrun" "$ipl" --disc "$disc" --frames 300 --pad 1 --peek 06003F00:21 --peek 06000CF0:3 --peek 06000D00:9)
+out=$("$fwrun" "$ipl" --disc "$disc" --frames 300 --pad 1 --peek 06003F00:23 --peek 06000CF0:3 --peek 06000D00:9)
 echo "$out"
 results=$(echo "$out" | sed -n 's/^06003F00: //p')
 faults=$(echo "$out" | sed -n 's/^06000CF0: //p')
@@ -33,6 +33,8 @@ check "$9" 00000001 "slave SH-2 interrupt vector defaults"
 check "${10}" 01010000 "internal backup partition aliases and invalid device selection"
 check "${11}" 000000F1 "optimized peripheral-only request reaches the pad even with SF initially clear"
 check "${12}" 00002000 "reset vector uses the cache-through ROM mirror"
+check "${13}" 00000001 "slave BIOS vector calls use the slave VBR"
+check "${14}" 0000BFFE "the SCU interrupt mask survives a clock change"
 set -- $(echo "$out" | sed -n 's/^06000D00: //p')
 check "$1" 00000002 "two trap records"
 check "$2 $4 $5" "000005E4 00000011 00000022" "ROM trap record (address, arguments)"
