@@ -110,6 +110,7 @@ std::string g_interactive;
 unsigned g_cdSpeed = 2;
 unsigned g_sh2Speed = 100;
 bool g_fastBus = false;
+bool g_fastSoundCPU = false;
 bool g_singleThread = false;
 
 // Scripted pad input: presses of `buttons` from `frame` for `length` frames.
@@ -290,6 +291,8 @@ int main(int argc, char **argv) {
             g_cdSpeed = unsigned(std::stoul(argv[i + 1]));
         } else if (!std::strcmp(argv[i], "--sh2-speed")) {
             g_sh2Speed = unsigned(std::stoul(argv[i + 1]));
+        } else if (!std::strcmp(argv[i], "--fast-sound")) {
+            g_fastSoundCPU = std::atoi(argv[i + 1]) != 0;
         } else if (!std::strcmp(argv[i], "--fast-bus")) {
             g_fastBus = std::atoi(argv[i + 1]) != 0;
         } else if (!std::strcmp(argv[i], "--single-thread")) {
@@ -371,6 +374,9 @@ int main(int argc, char **argv) {
     }
     if (g_fastBus) {
         saturn->mainBus.SetAccessCycles(0, 0x7FF'FFFF, 1, 1, 1, 1, 1, 1);
+    }
+    if (g_fastSoundCPU) {
+        saturn->SCSP.SetCPUClockShift(1);
     }
     saturn->Reset(true);
     if (traceCount > 0) {

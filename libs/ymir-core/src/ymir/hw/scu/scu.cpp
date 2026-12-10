@@ -1063,7 +1063,7 @@ void SCU::RunDMA(uint64 cycles) {
                 // Some games (Casper, Dungeon Master Nexus) slow down tremendously if the interrupt signal takes too
                 // long, though.
                 if (util::AddressInRange<0x5C0'0000, 0x5FB'FFFF>(ch.dstAddr)) {
-                    ch.intrDelay = 1;
+                    ch.intrDelay = level == 1 && ch.indirect ? 96 : 1;
                 } else {
                     ch.intrDelay = 33;
                 }
@@ -1247,9 +1247,9 @@ FORCE_INLINE T SCU::ReadReg(uint32 address) {
             // bit::deposit_into<1>(value, m_dsp.dmaStandby?);
             bit::deposit_into<4>(value, m_dmaChannels[0].active || m_dmaChannels[0].intrDelay > 0);
             // TODO: bit 5: DMA0 standby
-            bit::deposit_into<8>(value, m_dmaChannels[1].active);
+            bit::deposit_into<8>(value, m_dmaChannels[1].active || m_dmaChannels[1].intrDelay > 0);
             // TODO: bit 9: DMA1 standby
-            bit::deposit_into<12>(value, m_dmaChannels[2].active);
+            bit::deposit_into<12>(value, m_dmaChannels[2].active || m_dmaChannels[2].intrDelay > 0);
             // TODO: bit 13: DMA2 standby
             bit::deposit_into<16>(value,
                                   m_dmaChannels[0].active && (m_dmaChannels[1].active || m_dmaChannels[2].active));
