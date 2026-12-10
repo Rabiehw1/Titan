@@ -1067,7 +1067,14 @@ void SCU::RunDMA(uint64 cycles) {
                 } else {
                     ch.intrDelay = 33;
                 }
-                ch.intrDelay += std::min(AdjustZeroSizeXferCount(level, ch.xferCount) >> 4u, 32u);
+                const uint32 xferBytes = AdjustZeroSizeXferCount(level, ch.xferCount);
+                if (util::AddressInRange<0x580'0000, 0x58F'FFFF>(ch.srcAddr)) {
+                    // The CD link transfers one word at a time. Keep the channel
+                    // busy long enough for the host to observe the transfer.
+                    ch.intrDelay += xferBytes / 2u;
+                } else {
+                    ch.intrDelay += std::min(xferBytes >> 4u, 32u);
+                }
             } else {
                 TriggerDMAEnd(level);
             }
@@ -1110,7 +1117,9 @@ void SCU::RecalcDMAChannel() {
                     devlog::trace<grp::dma>("SCU DMA{}: Invalid destination bus; transfer ignored", level);
                 }
                 ch.active = false;
-                TriggerDMAIllegal();
+                // Indirect transfers do not raise the illegal DMA interrupt.
+                // Complete the rejected request without walking an invalid list.
+                ch.intrDelay = 96;
                 RecalcDMAChannel();
                 continue;
             }
@@ -1243,7 +1252,7 @@ FORCE_INLINE T SCU::ReadReg(uint32 address) {
             uint32 value = 0;
             // bit::deposit_into<0>(value, m_dsp.dmaRun); // TODO: is this correct?
             // bit::deposit_into<1>(value, m_dsp.dmaStandby?);
-            bit::deposit_into<4>(value, m_dmaChannels[0].active);
+            bit::deposit_into<4>(value, m_dmaChannels[0].active || m_dmaChannels[0].intrDelay != 0);
             // TODO: bit 5: DMA0 standby
             bit::deposit_into<8>(value, m_dmaChannels[1].active);
             // TODO: bit 9: DMA1 standby

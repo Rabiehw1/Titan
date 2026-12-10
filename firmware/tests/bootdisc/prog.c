@@ -373,7 +373,10 @@ void start(void)
         while ((*status & 0x18u) != 0x18u) {
         }
         ((void (*)(uint32_t))BIOS_FN(0x06000340))(0xBFFE);
+        volatile uint32_t *soundScratch = (volatile uint32_t *)0x25A00FFCu;
+        *soundScratch = 0x4A415A5Au;
         ((void (*)(uint32_t))BIOS_FN(0x06000320))(1); /* SYS_CHGSYSCK: 352 */
+        RESULTS[39] = *soundScratch == 0x4A415A5Au;
         RESULTS[3] = *(volatile uint32_t *)0x26000324;
         RESULTS[22] = *(volatile uint32_t *)0x25FE00A0;
         RESULTS[32] = (*status & 2u) != 0;
