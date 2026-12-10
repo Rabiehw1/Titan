@@ -1908,9 +1908,10 @@ void CDBlock::CmdGetSessionInfo() {
     m_RR[0] = GetStatusCode() << 8u;
     m_RR[1] = 0x0000;
     if (sessionNum == 0) {
-        // Get information about all sessions
-        m_RR[2] = (1u << 8u); // TODO: session count
-        m_RR[3] = 0x0000;
+        // The total-session record contains the final session's lead-out.
+        const uint32 leadOut = m_cdif.GetTOC().GetLeadOutFrameAddress();
+        m_RR[2] = (1u << 8u) | bit::extract<16, 23>(leadOut); // one supported session
+        m_RR[3] = bit::extract<0, 15>(leadOut);
     } else if (sessionNum == 1) {
         // Get information about a specific session
         const media::TOC &toc = m_cdif.GetTOC();

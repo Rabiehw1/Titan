@@ -146,6 +146,40 @@ static __attribute__((noinline)) uint32_t read_pad_without_setting_sf(void)
     return 0;
 }
 
+static void cd_test_command(uint16_t command)
+{
+    volatile uint16_t *hirq = (volatile uint16_t *)0x25890008;
+    volatile uint16_t *cr = (volatile uint16_t *)0x25890018;
+
+    *hirq = 0xFFFE;
+    cr[0] = command;
+    cr[2] = 0;
+    cr[4] = 0;
+    cr[6] = 0;
+    for (uint32_t i = 0; i < 100000u && !(*hirq & 1u); i++) {
+    }
+}
+
+static __attribute__((noinline)) uint32_t cd_session_leadout_matches_toc(void)
+{
+    volatile uint16_t *cr = (volatile uint16_t *)0x25890018;
+    volatile uint16_t *data = (volatile uint16_t *)0x25890000;
+
+    cd_test_command(0x0200);
+    if (cr[2] != 204) {
+        return 0;
+    }
+    for (unsigned i = 0; i < 202; i++) {
+        (void)*data;
+    }
+    const uint16_t toc_high = *data;
+    const uint16_t toc_low = *data;
+    cd_test_command(0x0600);
+    cd_test_command(0x0300);
+    return (toc_high & 0xFFu) == (cr[4] & 0xFFu) && toc_low != 0 &&
+           toc_low == cr[6] && (cr[4] >> 8) == 1;
+}
+
 void start(void)
 {
     RESULTS[8] = *(volatile uint16_t *)0x25890008 & 0x0020;
@@ -154,6 +188,7 @@ void start(void)
     RESULTS[16] = vector_defaults();
     RESULTS[19] = read_pad_without_setting_sf();
     RESULTS[20] = *(volatile uint16_t *)0x20000000;
+    RESULTS[23] = cd_session_leadout_matches_toc();
 
 #ifndef TEST_CLOCK
 #define TEST_CLOCK 1
