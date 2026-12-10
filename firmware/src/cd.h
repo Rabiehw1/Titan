@@ -27,4 +27,6 @@ void cd_init_legacy_finish(void);
  * drive raised when the disc went in, which the firmware has handled. */
 void cd_handoff(void);
 int cd_read(uint32_t lba, uint32_t count, void *dst);
+/* Copies exactly bytes from one sector, leaving the rest of dst untouched. */
+int cd_read_partial(uint32_t lba, void *dst, uint32_t bytes);
 #endif

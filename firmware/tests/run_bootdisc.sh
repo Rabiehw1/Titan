@@ -69,4 +69,28 @@ check "$3" 5A7E0001 "default stacks reached the slave entry"
 check "$6" 06002000 "default master stack"
 check "${15}" 06001000 "default slave stack"
 check "$(echo "$out" | sed -n 's/^06000CF0: //p')" "00000000 00000000 00000000" "no CPU faults with default stacks"
+# Read a 2048-byte sector and a five-byte tail into the former scratch address.
+python3 - "$disc" "$tmp/low-ram.iso" <<'PY'
+import pathlib
+import sys
+disc = bytearray(pathlib.Path(sys.argv[1]).read_bytes())
+root = 16 * 2048 + 156
+directory = int.from_bytes(disc[root+2:root+6], "little") * 2048
+first = directory + disc[directory]
+first += disc[first]
+lba = int.from_bytes(disc[first+2:first+6], "little")
+start = lba * 2048
+end = start + 2048
+size = 2053
+disc[first+10:first+14] = size.to_bytes(4, "little")
+disc[first+14:first+18] = size.to_bytes(4, "big")
+disc[0xf0:0xf4] = (0x00200000).to_bytes(4, "big")
+disc[0x100:0x104] = bytes.fromhex("AFFE0009")  # Spin once the program is loaded.
+disc[start:start+8] = bytes.fromhex("ABCDEF1234567890")
+disc[end:end+8] = bytes.fromhex("1122334455AABBCC")
+pathlib.Path(sys.argv[2]).write_bytes(disc)
+PY
+out=$("$fwrun" "$ipl" --disc "$tmp/low-ram.iso" --frames 300 --peek 00200000:2 --peek 00200800:2)
+check "$(echo "$out" | sed -n 's/^00200000: //p')" "ABCDEF12 34567890" "tail load preserves start of program in low RAM"
+check "$(echo "$out" | sed -n 's/^00200800: //p')" "11223344 55000000" "tail load writes exactly five bytes"
 exit $fail

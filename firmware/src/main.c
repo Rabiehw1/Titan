@@ -108,11 +108,7 @@ static int load_file(uint32_t lba, uint32_t size, uint32_t address)
         return -1;
     }
     if (rest) {
-        /* Keep the bytes after the file untouched. */
-        if (cd_read(lba + whole, 1, SCRATCH)) {
-            return -1;
-        }
-        memcpy((void *)(address + whole * CD_SECTOR_SIZE), SCRATCH, rest);
+        return cd_read_partial(lba + whole, (void *)(address + whole * CD_SECTOR_SIZE), rest);
     }
     return 0;
 }
