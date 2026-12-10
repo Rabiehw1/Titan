@@ -90,6 +90,7 @@ observation in Titan (the game and what it did).
 | Master vector table at 0x06000000, slave at 0x06000400 | libyaul `cpu/registers.h` |
 | Service pointers: SETUINT 0x06000300, GETUINT 0x06000304, SETSINT 0x06000310, GETSINT 0x06000314, CHGSYSCK 0x06000320, clock value 0x06000324, SETSCUIM 0x06000340, CHGSCUIM 0x06000344, mask value 0x06000348, CHGUIPR 0x06000280, CD player 0x0600026C, power-persistent bytes 0x06000210 | libyaul `bios.h`, `cpu/intc.h`, `scu/ic.h` (function wrappers) |
 | SCU handlers are plain functions; CPU handlers set with SETSINT end in rte; SETSINT vectors 0x100+ are the slave's | libyaul `scu/ic.h`, `cpu/intc.h` (API documentation), `scu_dma.c` (handler style) |
+| SCU callback table at 0x06000A00: 32 pointers for vectors 0x40–0x5F | The BIOS RAM interface used directly by retail software such as Bug! |
 | Priority table at 0x06000A80: 32 entries, SR mask in the upper half, SCU mask (sign-extended) in the lower | libyaul `scu/ic.h` (API documentation). Titan's default entries and nesting are its own design |
 | "Do nothing" handler at 0x0600083C | libyaul `bios-internal.h` |
 | Semaphore bytes at 0x06000B00 (TAS.B) | libyaul `cpu/sync.h` |

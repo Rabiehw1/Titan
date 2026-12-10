@@ -7,9 +7,8 @@ ENTRY(_titan_reset)
 MEMORY
 {
     rom  (rx)  : ORIGIN = 0x00000000, LENGTH = 512K
-    /* Private globals after the VDP2 and backup tables, before SCU priorities.
-     * Neither default SH-2 stack can grow into this area. */
-    ram  (rwx) : ORIGIN = 0x060009A0, LENGTH = 0xE0
+    /* Private globals between the BIOS semaphores and Titan's fixed state. */
+    ram  (rwx) : ORIGIN = 0x06000C00, LENGTH = 0x80
 }
 
 SECTIONS

@@ -11,7 +11,7 @@
 
 #define VECTORS_MASTER ((volatile uint32_t *)VEC_MASTER)
 #define VECTORS_SLAVE  ((volatile uint32_t *)VEC_SLAVE)
-#define SCU_HANDLERS   ((volatile uint32_t *)TITAN_SCU_HANDLERS)
+#define SCU_HANDLERS   ((volatile uint32_t *)UNCACHED(BIOS_SCU_HANDLERS))
 #define PRIORITIES     ((volatile uint32_t *)BIOS_PRIORITY_TABLE)
 
 typedef void (*handler_t)(void);

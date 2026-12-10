@@ -83,6 +83,12 @@ static void vblank(void)
     RESULTS[0]++;
 }
 
+static void direct_vblank(void)
+{
+    vblank();
+    RESULTS[24] |= 4;
+}
+
 extern void slave_entry(void);
 
 static __attribute__((interrupt_handler)) void slave_timer(void)
@@ -214,7 +220,13 @@ void start(void)
         RESULTS[22] = *(volatile uint32_t *)0x25FE00A0;
     }
 
+    volatile fn_t *scu_handlers = (volatile fn_t *)0x26000A00;
     ((void (*)(uint32_t, fn_t))BIOS_FN(0x06000300))(0x40, vblank); /* SYS_SETUINT */
+    RESULTS[24] = scu_handlers[0] == vblank;
+    scu_handlers[0] = direct_vblank;
+    if (((fn_t (*)(uint32_t))BIOS_FN(0x06000304))(0x40) == direct_vblank) {
+        RESULTS[24] |= 2;
+    }
     ((void (*)(uint32_t))BIOS_FN(0x06000340))(0xBFFE);              /* SYS_SETSCUIM */
 
     if (TEST_SLAVE) {
