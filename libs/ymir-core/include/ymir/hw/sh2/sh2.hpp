@@ -809,6 +809,8 @@ private:
     template <mem_primitive T>
     T OpenBusSeqRead(uint32 address);
 
+    uint64 CacheLineReadCycles(uint32 address);
+
     template <mem_primitive T, bool write, bool emulateCache>
     uint64 AccessCycles(uint32 address);
 
