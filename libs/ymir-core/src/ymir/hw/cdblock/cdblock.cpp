@@ -2628,7 +2628,7 @@ void CDBlock::CmdResetSelector() {
         // CMOK acknowledges the command. ESEL is raised once the global
         // reset finishes, leaving the existing connections visible until then.
         m_selectorResetFlags = resetFlags;
-        m_scheduler.ScheduleFromNow(m_selectorResetEvent, 400);
+        m_scheduler.ScheduleFromNow(m_selectorResetEvent, 4000);
         ReportCDStatus();
         SetInterrupt(kHIRQ_CMOK);
         return;
