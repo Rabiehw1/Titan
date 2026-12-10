@@ -2007,7 +2007,11 @@ void CDBlock::CmdInitializeCDSystem() {
     // Output structure: standard CD status data
     ReportCDStatus();
 
-    SetInterrupt(kHIRQ_EFLS | kHIRQ_ECPY | kHIRQ_EHST | kHIRQ_ESEL | kHIRQ_CMOK);
+    m_HIRQ &= ~(kHIRQ_DRDY | kHIRQ_CSCT | kHIRQ_BFUL);
+    if (softReset) {
+        SetInterrupt(kHIRQ_EFLS | kHIRQ_ECPY | kHIRQ_EHST | kHIRQ_ESEL);
+    }
+    SetInterrupt(kHIRQ_CMOK);
 }
 
 void CDBlock::CmdOpenTray() {
