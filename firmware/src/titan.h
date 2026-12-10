@@ -88,6 +88,7 @@
 /* --- SH-2 on-chip (Ymir sh2.cpp) ------------------------------------- */
 #define SH2_BCR1      0xFFFFFFE0u /* bit 15 is set on the slave CPU */
 #define SH2_FRT_TIER  0xFFFFFE10u
+#define SH2_FRT_FTCSR 0xFFFFFE11u
 #define SH2_IPRB      0xFFFFFE60u
 #define SH2_VCRA      0xFFFFFE62u
 #define SH2_VCRB      0xFFFFFE64u

@@ -252,13 +252,17 @@ void titan_main(void)
 void titan_slave_main(void)
 {
     titan_cpu_interrupts_init();
-    /* The boot ROM arms input capture on the slave for master-to-slave signals. */
-    REG8(SH2_FRT_TIER) = 0x80;
     for (;;) {
         uint32_t entry = REG32(UNCACHED(BIOS_SLAVE_ENTRY));
-        if (entry == 0 || entry == BIOS_DEFAULT_HDLR) {
-            entry = REG32(UNCACHED(BIOS_SLAVE_VECTOR));
+        if (entry != 0 && entry != BIOS_DEFAULT_HDLR) {
+            /* A legacy entry may idle until the master signals the FRT. */
+            (void)REG8(SH2_FRT_FTCSR);
+            REG8(SH2_FRT_FTCSR) = 0;
+            REG8(SH2_FRT_TIER) = 0x80;
+            sr_set(0xE0);
+            titan_jump(VAR_STACK_S, entry);
         }
+        entry = REG32(UNCACHED(BIOS_SLAVE_VECTOR));
         if (entry != 0 && entry != BIOS_DEFAULT_HDLR) {
             titan_jump(VAR_STACK_S, entry);
         }
