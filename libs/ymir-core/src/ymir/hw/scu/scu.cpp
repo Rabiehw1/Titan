@@ -677,6 +677,10 @@ void SCU::RunDMA(uint64 cycles) {
         }
     }
 
+    if (cycles > 0 && m_activeDMAChannelLevel == m_dmaChannels.size()) {
+        RecalcDMAChannel();
+    }
+
     // TODO: proper cycle counting
 
     // HACK: complete all active transfers
@@ -1112,7 +1116,7 @@ void SCU::RecalcDMAChannel() {
                     devlog::trace<grp::dma>("SCU DMA{}: Invalid destination bus; transfer ignored", level);
                 }
                 ch.active = false;
-                ch.intrDelay = 96;
+                TriggerDMAIllegal();
                 RecalcDMAChannel();
                 continue;
             }
@@ -1148,8 +1152,10 @@ FORCE_INLINE void SCU::TriggerImmediateDMA(uint32 index) {
     if (ch.enabled && ch.trigger == DMATrigger::Immediate) {
         devlog::trace<grp::dma>("SCU DMA{}: Transfer triggered immediately", index);
         ch.start = true;
-        RecalcDMAChannel();
-        RunDMA(0);
+        if (!ch.indirect) {
+            RecalcDMAChannel();
+            RunDMA(0);
+        }
     }
 }
 

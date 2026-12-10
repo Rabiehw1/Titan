@@ -2,7 +2,7 @@ name: Titan compatibility trace
 
 on:
   push:
-    branches: [validation-remaining-saturn-sound-ram]
+    branches: [validation-remaining-saturn-dma-start]
 
 permissions:
   contents: read
