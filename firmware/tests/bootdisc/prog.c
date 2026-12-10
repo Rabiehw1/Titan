@@ -118,6 +118,26 @@ static __attribute__((noinline)) void semaphore_test(void)
     RESULTS[15] = (first << 12) | (second << 8) | (independent << 4) | after_release;
 }
 
+static __attribute__((noinline)) uint32_t read_pad_without_setting_sf(void)
+{
+    volatile uint8_t *ireg0 = (volatile uint8_t *)0x20100001;
+    volatile uint8_t *ireg1 = (volatile uint8_t *)0x20100003;
+    volatile uint8_t *ireg2 = (volatile uint8_t *)0x20100005;
+    volatile uint8_t *command = (volatile uint8_t *)0x2010001F;
+    volatile uint8_t *oreg0 = (volatile uint8_t *)0x20100021;
+    volatile uint8_t *status = (volatile uint8_t *)0x20100061;
+    *ireg0 = 0;
+    *ireg1 = 0x08; /* optimized peripheral-only INTBACK */
+    *ireg2 = 0xF0;
+    *command = 0x10;
+    for (uint32_t i = 0; i < 100000u; i++) {
+        if ((*status & 0xC0) == 0xC0) {
+            return *oreg0;
+        }
+    }
+    return 0;
+}
+
 void start(void)
 {
     uint32_t sp;
@@ -127,6 +147,8 @@ void start(void)
 
     semaphore_test();
     RESULTS[16] = vector_defaults();
+    RESULTS[19] = read_pad_without_setting_sf();
+    RESULTS[20] = *(volatile uint16_t *)0x20000000;
 
 #ifndef TEST_CLOCK
 #define TEST_CLOCK 1

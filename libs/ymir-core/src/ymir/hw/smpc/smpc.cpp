@@ -759,6 +759,9 @@ void SMPC::INTBACK() {
             WriteINTBACKStatusReport();
         } else if (m_getPeripheralData) {
             if (m_optimize && !m_intbackInOptimizedWindow) {
+                // The accepted peripheral-only command is already queued.
+                // Keep it busy until the scan, even if the caller left SF clear.
+                SF = true;
                 devlog::trace<grp::intback>("INTBACK peripheral report delayed until optimized window");
                 return;
             }

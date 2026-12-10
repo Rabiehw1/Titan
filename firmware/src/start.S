@@ -8,9 +8,10 @@
     .section .vectors, "ax"
     .global _titan_vectors
 _titan_vectors:
-    .long   _titan_reset            /* power-on reset PC */
-    .long   0x06002000              /* power-on reset SP */
-    .long   _titan_reset            /* manual reset PC */
+    /* Saturn reset vectors use the cache-through mirror of the IPL. */
+    .long   _titan_reset + 0x20000000 /* power-on reset PC */
+    .long   0x06002000               /* power-on reset SP */
+    .long   _titan_reset + 0x20000000 /* manual reset PC */
     .long   0x06002000              /* manual reset SP */
 
 /* 0x00000420: programs jump here to restart the firmware (libyaul's
