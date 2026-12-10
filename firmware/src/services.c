@@ -87,7 +87,6 @@ static void sys_setuint(uint32_t vector, handler_t handler)
     }
     const uint32_t i = scu_index(vector);
     SCU_HANDLERS[i] = (uint32_t)handler == BIOS_DEFAULT_HDLR ? 0 : (uint32_t)handler;
-    VECTORS_MASTER[vector] = titan_scu_stubs[i];
 }
 
 static handler_t sys_getuint(uint32_t vector)
@@ -143,19 +142,32 @@ static void sys_clrsem(uint32_t index)
     REG8(UNCACHED(BIOS_SEMAPHORES + index)) = 0;
 }
 
-static void sys_setscuim(uint32_t mask)
+static void apply_scu_mask(uint32_t mask, uint32_t status_mask)
 {
+    // Discard stale requests before unmasking their sources on IRL.
+    if ((mask & 0x8000u) == 0) {
+        REG32(SCU_IST) = status_mask & 0xFFFFu;
+        REG32(SCU_AIACK) = 1;
+    } else {
+        REG32(SCU_IST) = status_mask;
+    }
     REG32(BIOS_SCUIM) = mask;
     REG32(SCU_IMS) = mask;
+}
+
+static void sys_setscuim(uint32_t mask)
+{
+    const uint32_t sr = sr_get();
+    sr_set(sr | 0xF0);
+    apply_scu_mask(mask, mask);
+    sr_set(sr);
 }
 
 static void sys_chgscuim(uint32_t and_mask, uint32_t or_mask)
 {
     const uint32_t sr = sr_get();
     sr_set(sr | 0xF0);
-    const uint32_t mask = (REG32(BIOS_SCUIM) & and_mask) | or_mask;
-    REG32(BIOS_SCUIM) = mask;
-    REG32(SCU_IMS) = mask;
+    apply_scu_mask((REG32(BIOS_SCUIM) & and_mask) | or_mask, and_mask | or_mask);
     sr_set(sr);
 }
 
