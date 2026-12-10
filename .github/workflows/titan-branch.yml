@@ -2,7 +2,7 @@ name: Titan compatibility trace
 
 on:
   push:
-    branches: [validation-compatibility-scanline-probe]
+    branches: [validation-compatibility-dma-irq-probe]
 
 permissions:
   contents: read

@@ -1,5 +1,7 @@
 #include <ymir/hw/scu/scu.hpp>
 
+#include <cstdlib>
+
 #include <ymir/hw/cart/cart_impl_dram.hpp>
 #include <ymir/hw/cart/cart_impl_rom.hpp>
 
@@ -60,6 +62,7 @@ void SCU::Reset(bool hard) {
 
     m_intrMask.u32 = 0xBFFF;
     m_abusIntrsPendingAck = 0x0000;
+    m_queuedDMAInterrupts = 0;
     m_pendingIntrLevel = 0;
     m_pendingIntrIndex = 0;
 
@@ -262,6 +265,14 @@ void SCU::TriggerPad() {
 }
 
 void SCU::TriggerDMAEnd(uint32 level) {
+    static const bool keepPending = std::getenv("TITAN_SCANLINE_PROBE_SCU_DMA_IRQ") != nullptr;
+    if (keepPending && level < 3) {
+        const uint16 source = 1u << (11u - level);
+        m_queuedDMAInterrupts |= source & ~m_intrMask.internal;
+        m_intrStatus.internal |= source;
+        UpdateMasterInterruptLevel();
+        return;
+    }
     assert(level < 3);
     switch (level) {
     case 0:
@@ -578,7 +589,7 @@ FORCE_INLINE void SCU::UpdateMasterInterruptLevel() {
         return;
     }
 
-    const uint16 internalBits = m_intrStatus.internal & ~m_intrMask.internal;
+    const uint16 internalBits = (m_intrStatus.internal | m_queuedDMAInterrupts) & ~m_intrMask.internal;
     const uint16 externalBits = m_intrMask.ABus_ExtIntrs ? m_intrStatus.external : 0u;
     if (internalBits == 0 && externalBits == 0) {
         return;
@@ -609,6 +620,7 @@ FORCE_INLINE void SCU::UpdateMasterInterruptLevel() {
         m_pendingIntrLevel = internalLevel;
         m_pendingIntrIndex = internalIndex;
         m_intrStatus.internal &= ~(1u << internalIndex);
+        m_queuedDMAInterrupts &= ~(1u << internalIndex);
 
         m_cbExternalMasterInterrupt(internalLevel, internalIndex + 0x40);
     } else if (~m_abusIntrsPendingAck & (1u << externalIndex)) {

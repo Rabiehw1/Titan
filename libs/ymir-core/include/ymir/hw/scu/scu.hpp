@@ -191,6 +191,7 @@ private:
     InterruptMask m_intrMask;
     InterruptStatus m_intrStatus;
     uint16 m_abusIntrsPendingAck;
+    uint16 m_queuedDMAInterrupts = 0;
     uint8 m_pendingIntrLevel;
     uint8 m_pendingIntrIndex;
 
