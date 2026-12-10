@@ -53,6 +53,7 @@ struct GameInfo {
         SkipEmptyVDP1Table = BIT(9),              ///< Skip VDP1 command processing if the top of the table is empty
         VirtuaGunJitter = BIT(10),                ///< Add a bit of jitter to Virtua Gun coordinates
         StallMSH2OnSSH2Start = BIT(11),           ///< Stall master SH-2 when starting slave SH-2
+        OpenBusSH2UpperCacheMirrors = BIT(12),    ///< Return open bus for reads of upper SH-2 cache mirrors
 #undef BIT
 
         // Proper fixes for each flag:

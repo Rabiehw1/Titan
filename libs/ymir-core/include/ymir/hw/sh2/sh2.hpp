@@ -102,6 +102,10 @@ public:
     }
 
     bool GetNMI() const;
+
+    void SetOpenBusUpperCacheMirrors(bool enabled) {
+        m_openBusUpperCacheMirrors = enabled;
+    }
     void SetNMI();
 
     // Purges the contents of the cache.
@@ -993,6 +997,7 @@ private:
     // Cache
 
     Cache m_cache;
+    bool m_openBusUpperCacheMirrors = false;
 
     // -------------------------------------------------------------------------
     // Debugger
