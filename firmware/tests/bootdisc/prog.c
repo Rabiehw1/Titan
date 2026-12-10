@@ -100,6 +100,12 @@ void slave(void)
     uint32_t sr;
     __asm__ volatile("stc sr, %0" : "=r"(sr));
     RESULTS[34] = ((*(volatile uint8_t *)0xFFFFFE10u & 0x80u) != 0) && (sr & 0xF0u) != 0xF0u;
+    const uint32_t master_mask = *(volatile uint32_t *)0x26000348;
+    ((void (*)(uint32_t))BIOS_FN(0x06000340))(0);
+    ((void (*)(uint32_t, uint32_t))BIOS_FN(0x06000344))(0, 0);
+    RESULTS[35] = *(volatile uint32_t *)0x26000348 == master_mask &&
+                  *(volatile uint32_t *)0x25FE00A0 == master_mask;
+
     RESULTS[17] = vector_defaults();
     ((void (*)(uint32_t, fn_t))BIOS_FN(0x06000310))(0x65, slave_timer);
     fn_t (*get_vector)(uint32_t) = (fn_t (*)(uint32_t))BIOS_FN(0x06000314);

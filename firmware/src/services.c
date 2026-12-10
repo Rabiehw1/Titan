@@ -157,6 +157,10 @@ static void apply_scu_mask(uint32_t mask, uint32_t status_mask)
 
 static void sys_setscuim(uint32_t mask)
 {
+    /* SCU interrupt services operate on the master SH-2's interrupt line. */
+    if ((REG16(SH2_BCR1) & 0x8000u) != 0) {
+        return;
+    }
     const uint32_t sr = sr_get();
     sr_set(sr | 0xF0);
     apply_scu_mask(mask, mask);
@@ -165,6 +169,10 @@ static void sys_setscuim(uint32_t mask)
 
 static void sys_chgscuim(uint32_t and_mask, uint32_t or_mask)
 {
+    /* SCU interrupt services operate on the master SH-2's interrupt line. */
+    if ((REG16(SH2_BCR1) & 0x8000u) != 0) {
+        return;
+    }
     const uint32_t sr = sr_get();
     sr_set(sr | 0xF0);
     apply_scu_mask((REG32(BIOS_SCUIM) & and_mask) | or_mask, and_mask | or_mask);
