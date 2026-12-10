@@ -83,6 +83,13 @@ static void vblank(void)
     RESULTS[0]++;
 }
 
+static void vblank_out(void)
+{
+    volatile uint16_t *vdp2 = (volatile uint16_t *)0x25F80000;
+    (void)vdp2[1]; /* Reading EXTEN latches the video counters. */
+    RESULTS[27] = 0x1000u | (vdp2[5] & 0x03FFu);
+}
+
 static void direct_vblank(void)
 {
     vblank();
@@ -263,7 +270,8 @@ void start(void)
     if (((fn_t (*)(uint32_t))BIOS_FN(0x06000304))(0x40) == direct_vblank) {
         RESULTS[24] |= 2;
     }
-    ((void (*)(uint32_t))BIOS_FN(0x06000340))(0xBFFE);              /* SYS_SETSCUIM */
+    ((void (*)(uint32_t, fn_t))BIOS_FN(0x06000300))(0x41, vblank_out);
+    ((void (*)(uint32_t))BIOS_FN(0x06000340))(0xBFFC);              /* SYS_SETSCUIM */
 
     if (TEST_SLAVE) {
         ((void (*)(uint32_t, fn_t))BIOS_FN(0x06000310))(0x94, slave_entry); /* slave entry */
