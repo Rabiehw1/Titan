@@ -47,6 +47,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iostream>
+#include <sstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -104,6 +106,11 @@ struct CDLog : ymir::debug::ICDBlockTracer {
 
 bool g_pad = false;
 bool g_cache = false;
+std::string g_interactive;
+unsigned g_cdSpeed = 2;
+unsigned g_sh2Speed = 100;
+bool g_fastBus = false;
+bool g_singleThread = false;
 
 // Scripted pad input: presses of `buttons` from `frame` for `length` frames.
 struct Press {
@@ -276,6 +283,17 @@ int main(int argc, char **argv) {
             const size_t c = v.rfind(':');
             g_shotPrefix = v.substr(0, c);
             g_shotEvery = unsigned(std::stoul(v.substr(c + 1)));
+        } else if (!std::strcmp(argv[i], "--interactive")) {
+            g_interactive = argv[i + 1];
+            g_pad = true;
+        } else if (!std::strcmp(argv[i], "--cd-speed")) {
+            g_cdSpeed = unsigned(std::stoul(argv[i + 1]));
+        } else if (!std::strcmp(argv[i], "--sh2-speed")) {
+            g_sh2Speed = unsigned(std::stoul(argv[i + 1]));
+        } else if (!std::strcmp(argv[i], "--fast-bus")) {
+            g_fastBus = std::atoi(argv[i + 1]) != 0;
+        } else if (!std::strcmp(argv[i], "--single-thread")) {
+            g_singleThread = std::atoi(argv[i + 1]) != 0;
         } else if (!std::strcmp(argv[i], "--cache")) {
             g_cache = std::atoi(argv[i + 1]) != 0;
         } else if (!std::strcmp(argv[i], "--pad")) {
@@ -343,6 +361,17 @@ int main(int argc, char **argv) {
         saturn->SMPC.GetPeripheralPort1().ConnectControlPad();
     }
     saturn->configuration.system.emulateSH2Cache = g_cache;
+    saturn->configuration.cdblock.readSpeedFactor = uint8_t(g_cdSpeed);
+    saturn->configuration.system.sh2ClockFactor =
+        ymir::Ratio::FromPercentage(g_sh2Speed);
+    if (g_singleThread) {
+        saturn->configuration.swRenderer.threadedVDP1 = false;
+        saturn->configuration.swRenderer.threadedVDP2 = false;
+        saturn->configuration.swRenderer.threadedDeinterlacer = false;
+    }
+    if (g_fastBus) {
+        saturn->mainBus.SetAccessCycles(0, 0x7FF'FFFF, 1, 1, 1, 1, 1, 1);
+    }
     saturn->Reset(true);
     if (traceCount > 0) {
         auto &p = saturn->masterSH2.GetProbe();
@@ -424,6 +453,32 @@ int main(int argc, char **argv) {
         }
     }
 
+    if (!g_interactive.empty()) {
+        unsigned next = frames;
+        std::string line;
+        unsigned index = 0;
+        SavePNG(g_interactive + "/ready.png");
+        while (std::getline(std::cin, line)) {
+            std::istringstream command(line);
+            unsigned framesToRun = 0, hold = 0;
+            std::string buttons;
+            if (!(command >> framesToRun >> buttons >> hold)) {
+                break;
+            }
+            if (hold) {
+                std::erase_if(g_presses, [next](const Press &press) { return press.frame >= next; });
+                g_presses.push_back({next, hold, ParseButtons(buttons)});
+            }
+            for (unsigned i = 0; i < framesToRun; ++i) {
+                g_frameNo = next++;
+                saturn->RunFrame();
+            }
+            const std::string prefix = g_interactive + "/" + std::to_string(++index);
+            SavePNG(prefix + ".png");
+            std::ofstream(prefix + ".done") << next << '\n';
+        }
+        frames = next;
+    }
     auto &probe = saturn->masterSH2.GetProbe();
     auto &statusCPU = saturn->masterSH2.GetProbe();
     auto &statusSCU = saturn->SCU.GetProbe();
