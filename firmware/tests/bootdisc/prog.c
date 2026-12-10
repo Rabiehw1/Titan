@@ -118,6 +118,9 @@ void slave(void)
 
 static void direct_slave(void)
 {
+    uint32_t sp;
+    __asm__ volatile("mov r15, %0" : "=r"(sp));
+    RESULTS[36] = (sp & ~3u) == 0x06001000u;
     for (;;) {
         RESULTS[25] = 0x5A7E0164;
     }
@@ -391,6 +394,7 @@ void start(void)
         while (RESULTS[2] != 0x5A7E0001) {
         }
         smpc(0x03); /* SSHOFF */
+        *(volatile uint32_t *)0x26000C84 = 0x01010101u; /* Title repurposes work RAM. */
         set_vector(0x94, 0);
         smpc(0x02); /* With no 0x94 entry, boot the direct slave vector. */
     }
