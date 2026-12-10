@@ -1164,6 +1164,15 @@ template <bool peek>
 FORCE_INLINE_EX uint16 SH2::OnChipRegReadWord(uint32 address) {
     if (address < 0x100) {
         switch (address) {
+        // The interrupt controller supports full 16-bit register reads.
+        case 0x60: // IPRB
+        case 0x62: // VCRA
+        case 0x64: // VCRB
+        case 0x66: // VCRC
+        case 0x68: // VCRD
+        case 0xE2: // IPRA
+        case 0xE4: // VCRWDT
+            return (OnChipRegReadByte<peek>(address) << 8u) | OnChipRegReadByte<peek>(address + 1);
         case 0x82: [[fallthrough]];
         case 0x85: [[fallthrough]];
         case 0x86: [[fallthrough]];
