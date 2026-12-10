@@ -365,6 +365,11 @@ void start(void)
     ((void (*)(uint32_t, fn_t))BIOS_FN(0x06000300))(0x43, direct_vblank);
     RESULTS[27] = get_vector(0x43) == vblank;
     set_vector(0x43, 0);
+    const fn_t master_scu_vector = get_vector(0x4B);
+    __asm__ volatile("ldc %0, vbr" : : "r"(0x06008000u) : "memory");
+    set_vector(0x4B, 0);
+    RESULTS[33] = get_vector(0x4B) == master_scu_vector;
+    __asm__ volatile("ldc %0, vbr" : : "r"(0x06000000u) : "memory");
     RESULTS[28] = check_interrupt_mask_services();
     RESULTS[29] = higher_priority_interrupt_replaces_pending();
     ((void (*)(uint32_t))BIOS_FN(0x06000340))(0xBFFE);              /* SYS_SETSCUIM */

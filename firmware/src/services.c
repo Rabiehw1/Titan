@@ -115,9 +115,9 @@ static void sys_setsint(uint32_t vector, handler_t handler)
     }
     volatile uint32_t *table = interrupt_vectors(vector);
     uint32_t value = handler ? (uint32_t)handler : BIOS_DEFAULT_HDLR;
-    /* Restore the master SCU dispatch so a previously registered
-     * SYS_SETUINT handler keeps working. */
-    if (!handler && table == VECTORS_MASTER && vector >= 0x40 && vector <= 0x5F) {
+    /* Restore the SCU dispatcher even when the master has relocated VBR.
+     * The slave uses different interrupt sources for these vector numbers. */
+    if (!handler && vector >= 0x40 && vector <= 0x5F && (REG16(SH2_BCR1) & 0x8000u) == 0) {
         value = titan_scu_stubs[scu_index(vector)];
     }
     table[vector & 0xFF] = value;
