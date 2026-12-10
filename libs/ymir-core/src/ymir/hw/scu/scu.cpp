@@ -1112,7 +1112,7 @@ void SCU::RecalcDMAChannel() {
                     devlog::trace<grp::dma>("SCU DMA{}: Invalid destination bus; transfer ignored", level);
                 }
                 ch.active = false;
-                TriggerDMAIllegal();
+                ch.intrDelay = 96;
                 RecalcDMAChannel();
                 continue;
             }
