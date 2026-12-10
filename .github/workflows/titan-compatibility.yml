@@ -1,0 +1,93 @@
+name: Titan compatibility regressions
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/titan-compatibility.yml'
+      - 'CMakeLists.txt'
+      - 'firmware/**'
+      - 'libs/ymir-core/CMakeLists.txt'
+      - 'libs/ymir-core/**/core/**'
+      - 'libs/ymir-core/**/db/**'
+      - 'libs/ymir-core/**/hw/cdblock/**'
+      - 'libs/ymir-core/**/hw/scsp/**'
+      - 'libs/ymir-core/**/hw/scu/**'
+      - 'libs/ymir-core/**/hw/sh2/**'
+      - 'libs/ymir-core/**/hw/smpc/**'
+      - 'libs/ymir-core/**/hw/vdp/**'
+      - 'libs/ymir-core/**/media/**'
+      - 'libs/ymir-core/**/savestate/**'
+      - 'libs/ymir-core/**/sys/**'
+      - 'apps/ymir-sdl3/src/serdes/cereal_savestate.hpp'
+  push:
+    paths:
+      - '.github/workflows/titan-compatibility.yml'
+      - 'CMakeLists.txt'
+      - 'firmware/**'
+      - 'libs/ymir-core/CMakeLists.txt'
+      - 'libs/ymir-core/**/core/**'
+      - 'libs/ymir-core/**/db/**'
+      - 'libs/ymir-core/**/hw/cdblock/**'
+      - 'libs/ymir-core/**/hw/scsp/**'
+      - 'libs/ymir-core/**/hw/scu/**'
+      - 'libs/ymir-core/**/hw/sh2/**'
+      - 'libs/ymir-core/**/hw/smpc/**'
+      - 'libs/ymir-core/**/hw/vdp/**'
+      - 'libs/ymir-core/**/media/**'
+      - 'libs/ymir-core/**/savestate/**'
+      - 'libs/ymir-core/**/sys/**'
+      - 'apps/ymir-sdl3/src/serdes/cereal_savestate.hpp'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        submodules: recursive
+    - name: Install SH binutils and build tools
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y binutils-sh-elf libgmp-dev libmpfr-dev libmpc-dev ninja-build clang
+        pip install --break-system-packages pycdlib
+    - name: Restore the SH-2 compiler
+      id: sh2gcc
+      uses: actions/cache@v4
+      with:
+        path: ~/sh-elf
+        key: sh-elf-gcc-13.3.0-m2-big-v1
+    # A C-only sh-elf GCC for big-endian SH-2 (firmware/README.md).
+    - name: Build the SH-2 compiler
+      if: steps.sh2gcc.outputs.cache-hit != 'true'
+      run: |
+        git clone --depth 1 --branch releases/gcc-13.3.0 https://github.com/gcc-mirror/gcc "$RUNNER_TEMP/gcc"
+        mkdir "$RUNNER_TEMP/gcc-build" && cd "$RUNNER_TEMP/gcc-build"
+        "$RUNNER_TEMP/gcc/configure" --target=sh-elf --prefix="$HOME/sh-elf" \
+          --with-as=/usr/bin/sh-elf-as --with-ld=/usr/bin/sh-elf-ld --enable-languages=c \
+          --disable-nls --disable-shared --disable-threads --disable-libssp --disable-libquadmath \
+          --disable-libgomp --disable-libatomic --without-headers --with-newlib \
+          --with-multilib-list=m2 --with-endian=big --disable-werror
+        make -j"$(nproc)" all-gcc all-target-libgcc
+        make install-gcc install-target-libgcc
+    - name: Build the firmware and the test disc
+      run: |
+        export PATH="$HOME/sh-elf/bin:$PATH"
+        make -C firmware
+        make -C firmware/tests/bootdisc
+    - name: Build the regression tools
+      run: |
+        cmake -B build-fw -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
+          -DCMAKE_CXX_COMPILER=clang++ -DYmir_LIBRARY_ONLY=ON -DYmir_ENABLE_TESTS=OFF \
+          -DYmir_ENABLE_DEVLOG=OFF -DYmir_DEV_BUILD=OFF -DYmir_ENABLE_IPO=OFF -DTitan_FIRMWARE_TOOLS=ON
+        cmake --build build-fw --target fwrun fwcompat
+    - name: Check firmware handoff and timing
+      run: firmware/tests/run_bootdisc.sh build-fw/firmware/tools/fwrun firmware/build/titan-ipl.bin firmware/tests/bootdisc/build/bootdisc.iso
+    - name: Check DMA and game profiles
+      run: build-fw/firmware/tools/fwcompat

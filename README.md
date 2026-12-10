@@ -33,6 +33,8 @@ Every push to `main` is tagged `v<series>.<run>` (series in `.github/release-ser
 - `manifest.json`: schema 1, with `name`, `console` (`saturn`), `version`, `tag`, `commit` and, under `assets.windows-x86_64` and `assets.windows-x86_64-avx2`, each zip's name, URL, size and SHA-256;
 - `SHA256SUMS` for every file.
 
+[Compatibility regression notes](docs/compatibility-regressions.md)
+
 Ymir's own README follows.
 
 ---
