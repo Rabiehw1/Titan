@@ -239,6 +239,9 @@ static void boot_disc(void)
         smpc_command(SMPC_SETSMEM);
         smpc_command(SMPC_RESENAB);
         REG32(SCU_IST) = ~(1u << 7); /* clear the status request's SMPC interrupt */
+        /* Some titles load their own sound code and use the standard PCM
+         * mailbox pointer already established by the IPL. */
+        REG32(SOUND_HOST_INTERFACE_PTR) = SOUND_HOST_INTERFACE_OFFSET;
         titan_jump(VAR_STACK_M, IP_ADDRESS + 0x100);
     }
 }
