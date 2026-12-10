@@ -931,7 +931,8 @@ void Saturn::SMPCOperations::SoftResetSystem() {
 void Saturn::SMPCOperations::ClockChangeSoftReset() {
     m_saturn.VDP.Reset(false);
     m_saturn.SCU.Reset(false);
-    m_saturn.SCSP.Reset(false);
+    // Clock changes reset the sound hardware without clearing external sound RAM.
+    m_saturn.SCSP.Reset(false, false);
 }
 
 sys::ClockSpeed Saturn::SMPCOperations::GetClockSpeed() const {
