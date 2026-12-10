@@ -120,6 +120,7 @@ struct CDBlockSaveState {
     alignas(16) std::array<FilterSaveState, cdblock::kNumFilters> filters;
 
     uint8 cdDeviceConnection;
+    uint8 selectorResetFlags;
     uint8 lastCDWritePartition;
 
     uint32 calculatedPartitionSize;
