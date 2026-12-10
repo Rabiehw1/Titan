@@ -820,7 +820,11 @@ void VDP::BeginHPhaseRightBorder() {
 void VDP::BeginHPhaseSync() {
     devlog::trace<grp::hphase>("(VCNT = {:3d})  Entering horizontal sync phase", m_state.regs2.VCNT);
 
-    // This phase intentionally does nothing to insert a gap between the two border phases
+    if (m_state.VPhase == VerticalPhase::LastLine) {
+        // Notify the SCU late in the final blanking line, before the VDP1 framebuffer swap.
+        devlog::trace<grp::intr>("## VBlank OUT");
+        m_cbVBlankStateChange(false);
+    }
 }
 
 void VDP::BeginHPhaseLeftBorder() {
@@ -932,14 +936,11 @@ void VDP::BeginVPhaseTopBorder() {
 void VDP::BeginVPhaseLastLine() {
     devlog::trace<grp::vphase>("(VCNT = {:3d})  Entering last line phase", m_state.regs2.VCNT);
 
-    devlog::trace<grp::intr>("## VBlank OUT");
-
     devlog::trace<grp::vdp2_render>("Begin VDP2 frame, VDP1 framebuffer {}", m_state.fbIndex.display);
 
     m_renderer->VDP2BeginFrame();
 
     m_state.regs2.TVSTAT.VBLANK = 0;
-    m_cbVBlankStateChange(false);
 }
 
 void VDP::VDP1SwapFramebuffer() {
