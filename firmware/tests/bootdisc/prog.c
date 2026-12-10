@@ -159,6 +159,28 @@ static __attribute__((noinline)) uint32_t read_pad_without_setting_sf(void)
     return 0;
 }
 
+static __attribute__((noinline)) uint32_t intback_status_timing(void)
+{
+    volatile uint8_t *ireg = (volatile uint8_t *)0x20100001;
+    volatile uint8_t *command = (volatile uint8_t *)0x2010001F;
+    volatile uint8_t *sf = (volatile uint8_t *)0x20100063;
+    volatile uint16_t *frc = (volatile uint16_t *)0xFFFFFE12;
+    *(volatile uint8_t *)0xFFFFFE16 = 0; /* count one FRT tick per 8 CPU cycles */
+    ireg[0] = 1;
+    ireg[2] = 0;
+    ireg[4] = 0xF0;
+    *sf = 1;
+    const uint16_t start = *frc;
+    *command = 0x10;
+    for (uint32_t i = 0; i < 100000u; i++) {
+        if (!(*sf & 1)) {
+            const uint16_t elapsed = (uint16_t)(*frc - start);
+            return elapsed >= 750 && elapsed <= 1500;
+        }
+    }
+    return 0;
+}
+
 static void cd_test_command(uint16_t command)
 {
     volatile uint16_t *hirq = (volatile uint16_t *)0x25890008;
@@ -200,6 +222,7 @@ void start(void)
     semaphore_test();
     RESULTS[16] = vector_defaults();
     RESULTS[19] = read_pad_without_setting_sf();
+    RESULTS[26] = intback_status_timing();
     RESULTS[20] = *(volatile uint16_t *)0x20000000;
     RESULTS[23] = cd_session_leadout_matches_toc();
 

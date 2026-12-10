@@ -509,7 +509,10 @@ FORCE_INLINE void SMPC::WriteCOMREG(uint8 value) {
             // Doing a shorter delay here to make it snappier
             m_scheduler.ScheduleFromNow(m_commandEvent, 200000);
         } else if (COMREG == Command::INTBACK) {
-            m_scheduler.ScheduleFromNow(m_commandEvent, 1000);
+            // Status acquisition takes about 300 us (roughly 8,000 SH-2 cycles).
+            // Peripheral-only requests and active continuations use their own timing.
+            const bool status = !m_intbackInProgress && IREG[0] == 0x01;
+            m_scheduler.ScheduleFromNow(m_commandEvent, status ? 8000 : 1000);
         } else {
             // TODO: CDON and CDOFF execute in 40 microseconds; all other commands take 30 microseconds to complete
             // These games don't like long delays (240 is too long):

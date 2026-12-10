@@ -4,7 +4,7 @@
 # Usage: run_bootdisc.sh <fwrun> <titan-ipl.bin> <bootdisc.iso>
 set -eu
 fwrun=$1 ipl=$2 disc=$3
-out=$("$fwrun" "$ipl" --disc "$disc" --frames 300 --pad 1 --peek 06003F00:26 --peek 06000CF0:3 --peek 06000D00:9)
+out=$("$fwrun" "$ipl" --disc "$disc" --frames 300 --pad 1 --peek 06003F00:27 --peek 06000CF0:3 --peek 06000D00:9)
 echo "$out"
 results=$(echo "$out" | sed -n 's/^06003F00: //p')
 faults=$(echo "$out" | sed -n 's/^06000CF0: //p')
@@ -38,6 +38,7 @@ check "${14}" 0000BFFE "the SCU interrupt mask survives a clock change"
 check "${15}" 00000001 "total CD session info includes the TOC lead-out"
 check "${16}" 00000007 "SCU services and dispatch use the shared BIOS callback table"
 check "${17}" 5A7E0164 "SSHON starts a direct slave vector entry"
+check "${18}" 00000001 "INTBACK status acquisition takes about 300 microseconds"
 set -- $(echo "$out" | sed -n 's/^06000D00: //p')
 check "$1" 00000002 "two trap records"
 check "$2 $4 $5" "000005E4 00000011 00000022" "ROM trap record (address, arguments)"
