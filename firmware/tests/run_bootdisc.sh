@@ -4,7 +4,7 @@
 # Usage: run_bootdisc.sh <fwrun> <titan-ipl.bin> <bootdisc.iso>
 set -eu
 fwrun=$1 ipl=$2 disc=$3
-out=$("$fwrun" "$ipl" --disc "$disc" --frames 300 --pad 1 --peek 06003F00:30 --peek 06000CF0:3 --peek 06000D00:9)
+out=$("$fwrun" "$ipl" --disc "$disc" --frames 300 --pad 1 --peek 06003F00:32 --peek 06000CF0:3 --peek 06000D00:9)
 echo "$out"
 results=$(echo "$out" | sed -n 's/^06003F00: //p')
 faults=$(echo "$out" | sed -n 's/^06000CF0: //p')
@@ -42,6 +42,7 @@ check "${18}" 00000001 "INTBACK status acquisition takes about 300 microseconds"
 check "${19}" 00000001 "SYS_SETUINT leaves an explicitly installed SH-2 vector in place"
 check "${20}" 00000003 "SCU mask services discard stale VBlank requests"
 check "${21}" 00000003 "SCU routes higher-priority interrupts and withdraws them when masked"
+check "${23}" 00000001 "system clock changes stop both SCU timers"
 set -- $(echo "$out" | sed -n 's/^06000D00: //p')
 check "$1" 00000002 "two trap records"
 check "$2 $4 $5" "000005E4 00000011 00000022" "ROM trap record (address, arguments)"

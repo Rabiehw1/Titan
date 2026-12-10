@@ -50,8 +50,8 @@ SCU::SCU(core::Scheduler &scheduler, sys::SH2Bus &bus)
 
     m_timer1Event = m_scheduler.RegisterEvent(core::events::SCUTimer1, this, OnTimer1Event);
 
-    m_intrStatus.u32 = 0;
-
+    m_pendingIntrLevel = 0;
+    m_pendingIntrIndex = 0;
     Reset(true);
 }
 
@@ -60,8 +60,8 @@ void SCU::Reset(bool hard) {
 
     m_intrMask.u32 = 0xBFFF;
     m_abusIntrsPendingAck = 0x0000;
-    m_pendingIntrLevel = 0;
-    m_pendingIntrIndex = 0;
+    m_intrStatus.u32 = 0;
+    UpdateMasterInterruptLevel();
 
     if (hard) {
         for (auto &ch : m_dmaChannels) {
@@ -72,15 +72,13 @@ void SCU::Reset(bool hard) {
 
     m_dsp.Reset(hard);
 
-    if (hard) {
-        m_timer0Counter = 0;
-        m_timer0Compare = 0;
-
-        m_scheduler.Cancel(m_timer1Event);
-        m_timer1Reload = 0;
-        m_timer1Mode = false;
-        m_timerEnable = false;
-    }
+    // SMPC clock changes also reset the SCU timer registers.
+    m_timer0Counter = 0;
+    m_timer0Compare = 0;
+    m_scheduler.Cancel(m_timer1Event);
+    m_timer1Reload = 0;
+    m_timer1Mode = false;
+    m_timerEnable = false;
 
     m_WRAMSizeSelect = false;
 }
