@@ -69,7 +69,12 @@ void serialize(Archive &ar, SchedulerSaveState &s, const uint32 version) {
         s.events[6].id = core::events::CDBlockLLEDriveState;
     }
     if (version < 19) {
-        s.events[7] = {~uint64{0}, 1, 1, core::events::CDBlockSelectorReset};
+        const auto command = std::find_if(s.events.begin(), s.events.begin() + 7, [](const auto &event) {
+            return event.id == core::events::CDBlockCommand;
+        });
+        const bool found = command != s.events.begin() + 7;
+        s.events[7] = {~uint64{0}, found ? command->countNumerator : 1, found ? command->countDenominator : 1,
+                       core::events::CDBlockSelectorReset};
     }
 }
 
