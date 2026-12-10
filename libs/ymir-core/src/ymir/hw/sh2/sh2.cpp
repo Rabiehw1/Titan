@@ -2042,7 +2042,11 @@ FORCE_INLINE void SH2::SetExternalInterrupt(uint8 level, uint8 vector) {
 
     if (level > 0) {
         INTC.UpdateIRLVector();
-        RaiseInterrupt(source);
+        if (INTC.pending.source == source && level < INTC.pending.level) {
+            RecalcInterrupts();
+        } else {
+            RaiseInterrupt(source);
+        }
         devlog::trace<grp::exec>(m_logPrefix, "Set IRL vector/level to {:02X}/{:X}; pending level {:X}", vector, level,
                                  INTC.pending.level);
     } else {

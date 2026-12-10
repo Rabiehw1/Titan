@@ -41,7 +41,7 @@ check "${17}" 5A7E0164 "SSHON starts a direct slave vector entry"
 check "${18}" 00000001 "INTBACK status acquisition takes about 300 microseconds"
 check "${19}" 00000001 "SYS_SETUINT leaves an explicitly installed SH-2 vector in place"
 check "${20}" 00000003 "SCU mask services discard stale VBlank requests"
-check "${21}" 00000001 "higher-priority VBlank interrupts bypass a CPU-masked timer request"
+check "${21}" 00000003 "SCU routes higher-priority interrupts and withdraws them when masked"
 set -- $(echo "$out" | sed -n 's/^06000D00: //p')
 check "$1" 00000002 "two trap records"
 check "$2 $4 $5" "000005E4 00000011 00000022" "ROM trap record (address, arguments)"
