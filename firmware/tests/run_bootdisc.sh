@@ -4,7 +4,7 @@
 # Usage: run_bootdisc.sh <fwrun> <titan-ipl.bin> <bootdisc.iso>
 set -eu
 fwrun=$1 ipl=$2 disc=$3
-out=$("$fwrun" "$ipl" --disc "$disc" --frames 300 --pad 1 --peek 06003F00:37 --peek 06000CF0:3 --peek 06000D00:9)
+out=$("$fwrun" "$ipl" --disc "$disc" --frames 300 --pad 1 --peek 06003F00:40 --peek 06000CF0:3 --peek 06000D00:9)
 echo "$out"
 results=$(echo "$out" | sed -n 's/^06003F00: //p')
 faults=$(echo "$out" | sed -n 's/^06000CF0: //p')
@@ -48,6 +48,9 @@ check "${25}" 00000001 "the SCU dispatcher is restored in a relocated master vec
 check "${26}" 00000001 "SSHON enables the slave input-capture interrupt"
 check "${27}" 00000001 "slave BIOS calls leave master interrupt masks intact"
 check "${28}" 00000001 "SSHON recovers from reused slave stack metadata"
+check "${29}" 00000700 "standard sound command mailbox initialized at hand-off"
+check "${30}" 00000001 "CD connection changes when selector reset completes"
+check "${31}" 00000001 "clock changes retain sound RAM"
 set -- $(echo "$out" | sed -n 's/^06000D00: //p')
 check "$1" 00000002 "two trap records"
 check "$2 $4 $5" "000005E4 00000011 00000022" "ROM trap record (address, arguments)"

@@ -20,6 +20,7 @@ namespace events {
     inline constexpr UserEventID CDBlockDriveState = 0x30;    ///< CD block drive state update
     inline constexpr UserEventID CDBlockCommand = 0x31;       ///< CD block command processing
     inline constexpr UserEventID CDBlockLLEDriveState = 0x32; ///< CD block LLE drive state update
+    inline constexpr UserEventID CDBlockSelectorReset = 0x33;  ///< CD block selector-reset completion
     inline constexpr UserEventID SCUTimer1 = 0x40;            ///< SCU timer 1 interrupt
     inline constexpr UserEventID SMPCCommand = 0x50;          ///< SMPC command processing
 
@@ -28,6 +29,6 @@ namespace events {
 /// @brief The total number of schedulable events.
 ///
 /// Must match the number of events defined in the `ymir::core::events` namespace.
-inline constexpr size_t kNumScheduledEvents = 7;
+inline constexpr size_t kNumScheduledEvents = 8;
 
 } // namespace ymir::core

@@ -199,7 +199,7 @@ static __attribute__((noinline)) uint32_t intback_status_timing(void)
     return 0;
 }
 
-static void cd_test_command(uint16_t command)
+static void cd_test_command(uint16_t command, uint16_t selector)
 {
     volatile uint16_t *hirq = (volatile uint16_t *)0x25890008;
     volatile uint16_t *cr = (volatile uint16_t *)0x25890018;
@@ -207,10 +207,30 @@ static void cd_test_command(uint16_t command)
     *hirq = 0xFFFE;
     cr[0] = command;
     cr[2] = 0;
-    cr[4] = 0;
+    cr[4] = selector;
     cr[6] = 0;
     for (uint32_t i = 0; i < 100000u && !(*hirq & 1u); i++) {
     }
+}
+
+static __attribute__((noinline)) uint32_t cd_selector_reset_has_two_phases(void)
+{
+    volatile uint16_t *hirq = (volatile uint16_t *)0x25890008;
+    volatile uint16_t *cr = (volatile uint16_t *)0x25890018;
+
+    cd_test_command(0x3000, 0x0200);
+    *hirq = 0xFFBF;
+    cd_test_command(0x48FC, 0);
+    cd_test_command(0x3100, 0);
+    const uint32_t previous = cr[4] == 0x0200u && (*hirq & 0x40u) == 0;
+
+    for (uint32_t i = 0; i < 100000u; i++) {
+        if (*hirq & 0x40u) {
+            cd_test_command(0x3100, 0);
+            return previous && cr[4] == 0xFF00u;
+        }
+    }
+    return 0;
 }
 
 static __attribute__((noinline)) uint32_t cd_session_leadout_matches_toc(void)
@@ -218,7 +238,7 @@ static __attribute__((noinline)) uint32_t cd_session_leadout_matches_toc(void)
     volatile uint16_t *cr = (volatile uint16_t *)0x25890018;
     volatile uint16_t *data = (volatile uint16_t *)0x25890000;
 
-    cd_test_command(0x0200);
+    cd_test_command(0x0200, 0);
     if (cr[2] != 204) {
         return 0;
     }
@@ -227,8 +247,8 @@ static __attribute__((noinline)) uint32_t cd_session_leadout_matches_toc(void)
     }
     const uint16_t toc_high = *data;
     const uint16_t toc_low = *data;
-    cd_test_command(0x0600);
-    cd_test_command(0x0300);
+    cd_test_command(0x0600, 0);
+    cd_test_command(0x0300, 0);
     return (toc_high & 0xFFu) == (cr[4] & 0xFFu) && toc_low != 0 &&
            toc_low == cr[6] && (cr[4] >> 8) == 1;
 }
@@ -317,6 +337,7 @@ static uint32_t higher_priority_interrupt_replaces_pending(void)
 
 void start(void)
 {
+    RESULTS[37] = *(volatile uint32_t *)0x25A00404u;
     RESULTS[8] = *(volatile uint16_t *)0x25890008 & 0x0020;
 
     semaphore_test();
@@ -325,6 +346,7 @@ void start(void)
     RESULTS[26] = intback_status_timing();
     RESULTS[20] = *(volatile uint16_t *)0x20000000;
     RESULTS[23] = cd_session_leadout_matches_toc();
+    RESULTS[38] = cd_selector_reset_has_two_phases();
 
 #ifndef TEST_CLOCK
 #define TEST_CLOCK 1
@@ -351,7 +373,10 @@ void start(void)
         while ((*status & 0x18u) != 0x18u) {
         }
         ((void (*)(uint32_t))BIOS_FN(0x06000340))(0xBFFE);
+        volatile uint32_t *soundScratch = (volatile uint32_t *)0x25A00FFCu;
+        *soundScratch = 0x4A415A5Au;
         ((void (*)(uint32_t))BIOS_FN(0x06000320))(1); /* SYS_CHGSYSCK: 352 */
+        RESULTS[39] = *soundScratch == 0x4A415A5Au;
         RESULTS[3] = *(volatile uint32_t *)0x26000324;
         RESULTS[22] = *(volatile uint32_t *)0x25FE00A0;
         RESULTS[32] = (*status & 2u) != 0;

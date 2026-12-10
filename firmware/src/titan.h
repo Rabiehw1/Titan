@@ -20,6 +20,8 @@
 /* --- Memory ---------------------------------------------------------- */
 #define HWRAM_BASE   0x06000000u
 #define LWRAM_BASE   0x00200000u
+#define SOUND_HOST_INTERFACE_PTR 0x25A00404u
+#define SOUND_HOST_INTERFACE_OFFSET 0x700u
 
 /* --- BIOS interface in high work RAM (libyaul's BIOS calls) ---------- */
 #define VEC_MASTER          0x06000000u /* master VBR: 256 vectors */

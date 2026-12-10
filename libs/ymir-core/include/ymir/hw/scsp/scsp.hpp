@@ -121,7 +121,7 @@ public:
     SCSP(core::Scheduler &scheduler, core::Configuration::Audio &config);
     ~SCSP();
 
-    void Reset(bool hard);
+    void Reset(bool hard, bool clearWRAM = true);
 
     void SetSendMidiOutputCallback(CBSendMidiOutputMessage callback) {
         m_cbSendMidiOutputMessage = callback;
