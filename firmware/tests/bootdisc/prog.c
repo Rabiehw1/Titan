@@ -332,10 +332,23 @@ void start(void)
     }
 
     if (TEST_CLOCK) {
+        volatile uint32_t *const status = (volatile uint32_t *)0x25FE00A4;
+        *(volatile uint32_t *)0x25FE0090 = 1; /* Timer 0 compare */
+        *(volatile uint32_t *)0x25FE0094 = 16; /* Timer 1 reload */
+        *(volatile uint32_t *)0x25FE0098 = 1; /* Enable both timers */
+        while ((*status & 0x18u) != 0x18u) {
+        }
         ((void (*)(uint32_t))BIOS_FN(0x06000340))(0xBFFE);
         ((void (*)(uint32_t))BIOS_FN(0x06000320))(1); /* SYS_CHGSYSCK: 352 */
         RESULTS[3] = *(volatile uint32_t *)0x26000324;
         RESULTS[22] = *(volatile uint32_t *)0x25FE00A0;
+        *status = 0;
+        while ((*status & 2u) == 0) {
+        }
+        *status = 0;
+        while ((*status & 1u) == 0) {
+        }
+        RESULTS[31] = (*status & 0x18u) == 0;
     }
 
     volatile fn_t *scu_handlers = (volatile fn_t *)0x26000A00;
