@@ -172,7 +172,9 @@ static void boot_disc(void)
         const uint32_t first_addr = be32(ip + SYSID_1ST_ADDR);
         log_value("ip size", ip_size);
         log_value("1st read address", first_addr);
-        if (ip_size < 0x100 || ip_size > IP_MAX_SIZE) {
+        /* Some retail discs leave the optional size field unset. The full
+         * initial-program window has already been read from the disc. */
+        if (ip_size != 0 && (ip_size < 0x100 || ip_size > IP_MAX_SIZE)) {
             status("THE DISC'S BOOT HEADER IS INVALID", 0);
             wait_frames(240);
             continue;
