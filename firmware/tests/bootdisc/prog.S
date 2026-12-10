@@ -1,11 +1,14 @@
     .section .text.entry
     .global _entry
 _entry:
+    mov.l   .Lmaster_sp, r0
+    mov.l   r15, @r0
     mov.l   .Lstart, r0
     jmp     @r0
     nop
     .align 2
 .Lstart: .long _start
+.Lmaster_sp: .long 0x26003F14
 
     .text
     .align 2

@@ -148,9 +148,6 @@ static __attribute__((noinline)) uint32_t read_pad_without_setting_sf(void)
 
 void start(void)
 {
-    uint32_t sp;
-    __asm__ volatile("mov r15, %0" : "=r"(sp));
-    RESULTS[5] = sp;
     RESULTS[8] = *(volatile uint16_t *)0x25890008 & 0x0020;
 
     semaphore_test();
