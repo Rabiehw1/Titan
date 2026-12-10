@@ -186,6 +186,10 @@ static void sys_chgsysck(uint32_t mode)
     sr_set(sr | 0xF0);
     smpc_command(SMPC_SSHOFF);
     smpc_command(mode ? SMPC_CKCHG352 : SMPC_CKCHG320);
+    /* The clock reset clears SCU status. Let the new scanout reach the first
+     * VBlank-out edge before returning control to the application. */
+    while ((REG32(SCU_IST) & (1u << 1)) == 0) {
+    }
     REG32(BIOS_SYSCK) = mode ? 1 : 0;
     /* Clock changes reset the SCU. Restore the application's mask before
      * lowering the SH-2 interrupt level. */

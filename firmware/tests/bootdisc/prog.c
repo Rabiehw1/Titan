@@ -342,6 +342,7 @@ void start(void)
         ((void (*)(uint32_t))BIOS_FN(0x06000320))(1); /* SYS_CHGSYSCK: 352 */
         RESULTS[3] = *(volatile uint32_t *)0x26000324;
         RESULTS[22] = *(volatile uint32_t *)0x25FE00A0;
+        RESULTS[32] = (*status & 2u) != 0;
         *status = 0;
         while ((*status & 2u) == 0) {
         }
