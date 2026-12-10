@@ -66,6 +66,7 @@ static const std::unordered_map<std::string_view, GameInfo> kGameInfosByCode = {
     // This requires SCU DMAs to take longer to write to VDP2 VRAM.
     {"GS-9019",    {.flags = ForceSH2Cache}}, // Astal (Japan) -- crash at startup
     {"MK-81019",   {.flags = ForceSH2Cache}}, // Astal (USA) -- crash at startup
+    {"T-1304H",   {.flags = ForceSH2Cache}}, // Creature Shock - Special Edition (USA) -- crash entering the first stage
     {"MK-81501",   {.flags = ForceSH2Cache}}, // Baku Baku Animal - World Zookeeper Contest (Europe) -- freeze when trying to play FMVs from the Options menu
     {"MK-81304",   {.flags = ForceSH2Cache | RelaxedVDP2BitmapCPAccessChecks}}, // Dark Savior (USA, Europe) -- crash during intro cutscene
     {"T-22101G",   {.flags = ForceSH2Cache | RelaxedVDP2BitmapCPAccessChecks}}, // Dark Savior (Japan) -- crash during intro cutscene

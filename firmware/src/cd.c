@@ -133,7 +133,7 @@ static int sectors_ready(void)
     return r.cr[3];
 }
 
-static int transfer(uint16_t count, uint16_t *dst)
+static int transfer(uint16_t count, uint16_t *dst, uint32_t tail_bytes)
 {
     /* Get and delete sector data from partition 0. */
     if (command(0x6300, 0, 0 << 8, count, HIRQ_EHST | HIRQ_DRDY, 0) < 0) {
@@ -143,14 +143,24 @@ static int transfer(uint16_t count, uint16_t *dst)
         return -1;
     }
     const uint32_t words = (uint32_t)count * (CD_SECTOR_SIZE / 2);
-    for (uint32_t i = 0; i < words; i++) {
+    const uint32_t write_words = (words * 2 - tail_bytes) / 2;
+    for (uint32_t i = 0; i < write_words; i++) {
         dst[i] = REG16(CDB_DTR);
+    }
+    uint32_t read_words = write_words;
+    if (tail_bytes & 1u) {
+        ((uint8_t *)dst)[write_words * 2] = (uint8_t)(REG16(CDB_DTR) >> 8);
+        ++read_words;
+    }
+    for (; read_words < words; ++read_words) {
+        (void)REG16(CDB_DTR);
     }
     command(0x0600, 0, 0, 0, 0, 0); /* end data transfer */
     return 0;
 }
 
-int cd_read(uint32_t lba, uint32_t count, void *dst)
+/* tail_bytes is the unused suffix of the last sector, if any. */
+static int read_sectors(uint32_t lba, uint32_t count, void *dst, uint32_t tail_bytes)
 {
     const uint32_t fad = lba + 150;
     uint16_t *out = dst;
@@ -183,7 +193,7 @@ int cd_read(uint32_t lba, uint32_t count, void *dst)
         if (n > count - done) {
             n = count - done;
         }
-        if (transfer((uint16_t)n, out)) {
+        if (transfer((uint16_t)n, out, n == count - done ? tail_bytes : 0)) {
             log_value("cd: transfer failed at", lba + done);
             return -1;
         }
@@ -191,6 +201,19 @@ int cd_read(uint32_t lba, uint32_t count, void *dst)
         done += n;
     }
     return 0;
+}
+
+int cd_read(uint32_t lba, uint32_t count, void *dst)
+{
+    return read_sectors(lba, count, dst, 0);
+}
+
+int cd_read_partial(uint32_t lba, void *dst, uint32_t bytes)
+{
+    if (bytes == 0 || bytes > CD_SECTOR_SIZE) {
+        return -1;
+    }
+    return read_sectors(lba, 1, dst, CD_SECTOR_SIZE - bytes);
 }
 
 void cd_handoff(void)

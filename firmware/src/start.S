@@ -96,7 +96,7 @@ _titan_halt_handler:
 .Lfault_info:   .long 0x26000CF0
 
 /* SCU interrupts 0x40-0x5F: each stub saves r0, puts its index in r0 and
- * joins the common path, which calls titan_scu_dispatch(index). */
+ * joins the common path and invokes the registered callback. */
     .macro scu_stub n
 _titan_scu_stub_\n:
     mov.l   r0, @-r15
@@ -113,24 +113,34 @@ _titan_scu_stub_\n:
     mov.l   r1, @-r15
     mov.l   r2, @-r15
     mov.l   r3, @-r15
+    add     #-4, r15            /* Previous SCU mask lives at frame offset 24. */
     mov.l   r4, @-r15
     mov.l   r5, @-r15
     mov.l   r6, @-r15
     mov.l   r7, @-r15
     sts.l   pr, @-r15
-    sts.l   mach, @-r15
-    sts.l   macl, @-r15
+    stc.l   gbr, @-r15
     mov     r0, r4
-    mov.l   .Ldispatch, r1
+    mov     r15, r5
+    mov.l   .Lscu_prepare, r1
     jsr     @r1
+    add     #24, r5
+    tst     r0, r0
+    bt      .Lscu_restore
+    /* Thread schedulers can replace this frame while handling VBlank. */
+    jsr     @r0
     nop
-    lds.l   @r15+, macl
-    lds.l   @r15+, mach
+.Lscu_restore:
+    mov.l   .Lscu_finish, r1
+    jsr     @r1
+    mov.l   @(24,r15), r4
+    ldc.l   @r15+, gbr
     lds.l   @r15+, pr
     mov.l   @r15+, r7
     mov.l   @r15+, r6
     mov.l   @r15+, r5
     mov.l   @r15+, r4
+    add     #4, r15
     mov.l   @r15+, r3
     mov.l   @r15+, r2
     mov.l   @r15+, r1
@@ -139,7 +149,8 @@ _titan_scu_stub_\n:
     nop
 
     .align 2
-.Ldispatch:     .long _titan_scu_dispatch
+.Lscu_prepare:  .long _titan_scu_prepare
+.Lscu_finish:   .long _titan_scu_finish
 
     .section .rodata
     .align 2

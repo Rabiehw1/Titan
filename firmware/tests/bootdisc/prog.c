@@ -97,6 +97,15 @@ static __attribute__((interrupt_handler)) void slave_timer(void)
 
 void slave(void)
 {
+    uint32_t sr;
+    __asm__ volatile("stc sr, %0" : "=r"(sr));
+    RESULTS[34] = ((*(volatile uint8_t *)0xFFFFFE10u & 0x80u) != 0) && (sr & 0xF0u) != 0xF0u;
+    const uint32_t master_mask = *(volatile uint32_t *)0x26000348;
+    ((void (*)(uint32_t))BIOS_FN(0x06000340))(0);
+    ((void (*)(uint32_t, uint32_t))BIOS_FN(0x06000344))(0, 0);
+    RESULTS[35] = *(volatile uint32_t *)0x26000348 == master_mask &&
+                  *(volatile uint32_t *)0x25FE00A0 == master_mask;
+
     RESULTS[17] = vector_defaults();
     ((void (*)(uint32_t, fn_t))BIOS_FN(0x06000310))(0x65, slave_timer);
     fn_t (*get_vector)(uint32_t) = (fn_t (*)(uint32_t))BIOS_FN(0x06000314);
@@ -109,6 +118,9 @@ void slave(void)
 
 static void direct_slave(void)
 {
+    uint32_t sp;
+    __asm__ volatile("mov r15, %0" : "=r"(sp));
+    RESULTS[36] = (sp & ~3u) == 0x06001000u;
     for (;;) {
         RESULTS[25] = 0x5A7E0164;
     }
@@ -342,6 +354,7 @@ void start(void)
         ((void (*)(uint32_t))BIOS_FN(0x06000320))(1); /* SYS_CHGSYSCK: 352 */
         RESULTS[3] = *(volatile uint32_t *)0x26000324;
         RESULTS[22] = *(volatile uint32_t *)0x25FE00A0;
+        RESULTS[32] = (*status & 2u) != 0;
         *status = 0;
         while ((*status & 2u) == 0) {
         }
@@ -364,18 +377,26 @@ void start(void)
     ((void (*)(uint32_t, fn_t))BIOS_FN(0x06000300))(0x43, direct_vblank);
     RESULTS[27] = get_vector(0x43) == vblank;
     set_vector(0x43, 0);
+    const fn_t master_scu_vector = get_vector(0x4B);
+    __asm__ volatile("ldc %0, vbr" : : "r"(0x06008000u) : "memory");
+    set_vector(0x4B, 0);
+    RESULTS[33] = get_vector(0x4B) == master_scu_vector;
+    __asm__ volatile("ldc %0, vbr" : : "r"(0x06000000u) : "memory");
     RESULTS[28] = check_interrupt_mask_services();
     RESULTS[29] = higher_priority_interrupt_replaces_pending();
     ((void (*)(uint32_t))BIOS_FN(0x06000340))(0xBFFE);              /* SYS_SETSCUIM */
 
     if (TEST_SLAVE) {
-        ((void (*)(uint32_t, fn_t))BIOS_FN(0x06000310))(0x94, slave_entry); /* slave entry */
+        /* The FRT can already have a handler when SSHON uses the 0x94 entry. */
+        *(volatile fn_t *)0x26000590 = direct_slave;
+        set_vector(0x94, slave_entry);
         smpc(0x02);                                                     /* SSHON */
         while (RESULTS[2] != 0x5A7E0001) {
         }
         smpc(0x03); /* SSHOFF */
-        *(volatile fn_t *)0x26000590 = direct_slave;
-        smpc(0x02);
+        *(volatile uint32_t *)0x26000C84 = 0x01010101u; /* Title repurposes work RAM. */
+        set_vector(0x94, 0);
+        smpc(0x02); /* With no 0x94 entry, boot the direct slave vector. */
     }
 
     __asm__ volatile("ldc %0, sr" : : "r"(0u)); /* interrupts on */

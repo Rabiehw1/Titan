@@ -86,6 +86,9 @@
 #define SCU_MASK_ALL 0x0000BFFFu
 
 /* --- SH-2 on-chip (Ymir sh2.cpp) ------------------------------------- */
+#define SH2_BCR1      0xFFFFFFE0u /* bit 15 is set on the slave CPU */
+#define SH2_FRT_TIER  0xFFFFFE10u
+#define SH2_FRT_FTCSR 0xFFFFFE11u
 #define SH2_IPRB      0xFFFFFE60u
 #define SH2_VCRA      0xFFFFFE62u
 #define SH2_VCRB      0xFFFFFE64u
@@ -115,7 +118,8 @@
 /* --- Firmware entry points used across files ------------------------- */
 void titan_main(void);
 void titan_slave_main(void);
-void titan_scu_dispatch(uint32_t index);
+void (*titan_scu_prepare(uint32_t index, volatile uint32_t *saved_mask))(void);
+void titan_scu_finish(uint32_t saved_mask);
 void titan_services_init(void);
 void titan_cpu_interrupts_init(void);
 void titan_reboot(void);
