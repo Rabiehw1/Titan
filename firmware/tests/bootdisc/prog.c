@@ -221,6 +221,88 @@ static __attribute__((noinline)) uint32_t cd_session_leadout_matches_toc(void)
            toc_low == cr[6] && (cr[4] >> 8) == 1;
 }
 
+static uint32_t check_interrupt_mask_services(void)
+{
+    void (*set_mask)(uint32_t) = (void (*)(uint32_t))BIOS_FN(0x06000340);
+    void (*change_mask)(uint32_t, uint32_t) = (void (*)(uint32_t, uint32_t))BIOS_FN(0x06000344);
+    volatile uint32_t *status = (volatile uint32_t *)0x25FE00A4;
+    uint32_t sr;
+    __asm__ volatile("stc sr, %0" : "=r"(sr));
+
+    uint32_t passed = 0;
+    for (unsigned test = 0; test < 2; ++test) {
+        __asm__ volatile("ldc %0, sr" : : "r"(sr | 0xF0) : "memory");
+        set_mask(0xBFFF);
+        *status = ~1u;
+        while ((*status & 1u) == 0) {
+        }
+        const uint32_t before = RESULTS[0];
+        if (test == 0) {
+            set_mask(0xBFFE);
+        } else {
+            change_mask(~1u, 0);
+        }
+        __asm__ volatile("ldc %0, sr" : : "r"(sr & ~0xF0u) : "memory");
+        for (unsigned i = 0; i < 32; ++i) {
+            __asm__ volatile("nop");
+        }
+        if (RESULTS[0] == before) {
+            passed |= 1u << test;
+        }
+    }
+    __asm__ volatile("ldc %0, sr" : : "r"(sr) : "memory");
+    return passed;
+}
+
+static void priority_timer(void)
+{
+    ++RESULTS[30];
+}
+
+static uint32_t higher_priority_interrupt_replaces_pending(void)
+{
+    volatile uint32_t *const status = (volatile uint32_t *)0x25FE00A4;
+    volatile uint32_t *const mask = (volatile uint32_t *)0x25FE00A0;
+    volatile uint32_t *const timer_compare = (volatile uint32_t *)0x25FE0090;
+    volatile uint32_t *const timer_enable = (volatile uint32_t *)0x25FE0098;
+    uint32_t sr;
+    __asm__ volatile("stc sr, %0" : "=r"(sr));
+    __asm__ volatile("ldc %0, sr" : : "r"(sr | 0xF0) : "memory");
+
+    *mask = 0xBFFF;
+    *timer_enable = 0;
+    *status = 0;
+    while ((*status & 2u) == 0) {
+    }
+    *timer_compare = 0;
+    *status = 0;
+    *timer_enable = 1;
+    ((void (*)(uint32_t, fn_t))BIOS_FN(0x06000300))(0x43, priority_timer);
+    *mask = 0xBFF6; /* VBlank-IN and timer 0 */
+    while ((*status & 1u) == 0) {
+    }
+    *mask = 0xBFF7; /* Withdraw VBlank-IN while the timer remains pending. */
+    __asm__ volatile("ldc %0, sr" : : "r"((sr & ~0xF0u) | 0xE0u) : "memory");
+    for (unsigned i = 0; i < 32; ++i) {
+        __asm__ volatile("nop");
+    }
+    __asm__ volatile("ldc %0, sr" : : "r"(sr | 0xF0u) : "memory");
+    const uint32_t lowerPriorityBlocked = RESULTS[30] == 0;
+    *mask = 0xBFF6;
+    const uint32_t before = RESULTS[0];
+    __asm__ volatile("ldc %0, sr" : : "r"((sr & ~0xF0u) | 0xE0u) : "memory");
+    for (unsigned i = 0; i < 32; ++i) {
+        __asm__ volatile("nop");
+    }
+    __asm__ volatile("ldc %0, sr" : : "r"(sr | 0xF0u) : "memory");
+    const uint32_t passed = (RESULTS[0] != before) | (lowerPriorityBlocked << 1);
+    *mask = 0xBFFF;
+    *timer_enable = 0;
+    *status = 0;
+    __asm__ volatile("ldc %0, sr" : : "r"(sr) : "memory");
+    return passed;
+}
+
 void start(void)
 {
     RESULTS[8] = *(volatile uint16_t *)0x25890008 & 0x0020;
@@ -263,6 +345,14 @@ void start(void)
     if (((fn_t (*)(uint32_t))BIOS_FN(0x06000304))(0x40) == direct_vblank) {
         RESULTS[24] |= 2;
     }
+    void (*set_vector)(uint32_t, fn_t) = (void (*)(uint32_t, fn_t))BIOS_FN(0x06000310);
+    fn_t (*get_vector)(uint32_t) = (fn_t (*)(uint32_t))BIOS_FN(0x06000314);
+    set_vector(0x43, vblank);
+    ((void (*)(uint32_t, fn_t))BIOS_FN(0x06000300))(0x43, direct_vblank);
+    RESULTS[27] = get_vector(0x43) == vblank;
+    set_vector(0x43, 0);
+    RESULTS[28] = check_interrupt_mask_services();
+    RESULTS[29] = higher_priority_interrupt_replaces_pending();
     ((void (*)(uint32_t))BIOS_FN(0x06000340))(0xBFFE);              /* SYS_SETSCUIM */
 
     if (TEST_SLAVE) {

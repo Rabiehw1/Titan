@@ -82,6 +82,7 @@
 /* --- SCU (Ymir scu.cpp) ---------------------------------------------- */
 #define SCU_IMS      0x25FE00A0u
 #define SCU_IST      0x25FE00A4u
+#define SCU_AIACK    0x25FE00A8u
 #define SCU_MASK_ALL 0x0000BFFFu
 
 /* --- SH-2 on-chip (Ymir sh2.cpp) ------------------------------------- */

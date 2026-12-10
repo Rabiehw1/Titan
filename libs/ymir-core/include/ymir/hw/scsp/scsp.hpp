@@ -750,7 +750,10 @@ private:
         const Slot &slot = m_slots[m_monitorSlotCall];
         bit::deposit_into<0, 4>(value, slot.GetEGLevel() >> 5u);
         bit::deposit_into<5, 6>(value, static_cast<uint8>(slot.egState));
-        bit::deposit_into<7, 10>(value, slot.currSample >> 12u);
+        // A stopped slot has no output sample address even if its counter retains the end position.
+        if (slot.active) {
+            bit::deposit_into<7, 10>(value, slot.currSample >> 12u);
+        }
         if constexpr (peek) {
             bit::deposit_into<11, 15>(value, m_monitorSlotCall);
         } else {
