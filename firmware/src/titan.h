@@ -84,6 +84,15 @@
 #define SCU_MASK_ALL 0x0000BFFFu
 
 /* --- SH-2 on-chip (Ymir sh2.cpp) ------------------------------------- */
+#define SH2_IPRB      0xFFFFFE60u
+#define SH2_VCRA      0xFFFFFE62u
+#define SH2_VCRB      0xFFFFFE64u
+#define SH2_VCRC      0xFFFFFE66u
+#define SH2_VCRD      0xFFFFFE68u
+#define SH2_VCRWDT    0xFFFFFEE4u
+#define SH2_VCRDIV    0xFFFFFF0Cu
+#define SH2_VCRDMA0   0xFFFFFFA0u
+#define SH2_VCRDMA1   0xFFFFFFA8u
 #define SH2_BCR1     0xFFFFFFE0u /* bit 15 set on the slave CPU */
 #define SH2_ICR      0xFFFFFEE0u /* bit 0 VECMD: 1 = vectors from the SCU (sh2_intc.hpp) */
 
@@ -106,6 +115,7 @@ void titan_main(void);
 void titan_slave_main(void);
 void titan_scu_dispatch(uint32_t index);
 void titan_services_init(void);
+void titan_cpu_interrupts_init(void);
 void titan_reboot(void);
 
 extern const uint32_t titan_scu_stubs[32];

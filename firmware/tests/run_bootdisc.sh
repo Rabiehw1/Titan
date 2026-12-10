@@ -4,7 +4,7 @@
 # Usage: run_bootdisc.sh <fwrun> <titan-ipl.bin> <bootdisc.iso>
 set -eu
 fwrun=$1 ipl=$2 disc=$3
-out=$("$fwrun" "$ipl" --disc "$disc" --frames 300 --peek 06003F00:16 --peek 06000CF0:3 --peek 06000D00:9)
+out=$("$fwrun" "$ipl" --disc "$disc" --frames 300 --peek 06003F00:18 --peek 06000CF0:3 --peek 06000D00:9)
 echo "$out"
 results=$(echo "$out" | sed -n 's/^06003F00: //p')
 faults=$(echo "$out" | sed -n 's/^06000CF0: //p')
@@ -28,6 +28,8 @@ check "$4" 00000001 "backup library reads back what was written"
 check "$5" 00001234 "VDP2 register image buffer is writable RAM"
 check "$6" 06002E00 "slave CPU started on the header’s stack"
 check "$7" 00001011 "semaphore acquire, contention, independent index and release"
+check "$8" 00000001 "master SH-2 interrupt vector defaults"
+check "$9" 00000001 "slave SH-2 interrupt vector defaults"
 set -- $(echo "$out" | sed -n 's/^06000D00: //p')
 check "$1" 00000002 "two trap records"
 check "$2 $4 $5" "000005E4 00000011 00000022" "ROM trap record (address, arguments)"

@@ -255,7 +255,7 @@ void titan_main(void)
 void titan_slave_main(void)
 {
     volatile uint32_t *entry = (volatile uint32_t *)UNCACHED(BIOS_SLAVE_ENTRY);
-    REG16(SH2_ICR) = 0x0001; /* external vectors, as on the master */
+    titan_cpu_interrupts_init();
     for (;;) {
         const uint32_t e = *entry;
         if (e != 0 && e != BIOS_DEFAULT_HDLR) {

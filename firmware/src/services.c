@@ -215,11 +215,25 @@ void smpc_command(uint8_t command)
     }
 }
 
+void titan_cpu_interrupts_init(void)
+{
+    /* Use SCU vectors and the Saturn boot ROM's documented SH-2 vector
+     * assignments. The CPU registers are local to each SH-2. */
+    REG16(SH2_ICR) = 0x0001;
+    REG16(SH2_VCRA) = 0x6061;
+    REG16(SH2_VCRB) = 0x6263;
+    REG16(SH2_VCRC) = 0x6465;
+    REG16(SH2_VCRD) = 0x6600;
+    REG16(SH2_VCRWDT) = 0x6869;
+    REG32(SH2_VCRDMA1) = 0x6C;
+    REG32(SH2_VCRDMA0) = 0x6D;
+    REG32(SH2_VCRDIV) = 0x6E;
+    REG16(SH2_IPRB) = 0x0F00; /* FRT priority 15 for inter-CPU signalling */
+}
+
 void titan_services_init(void)
 {
-    /* Take interrupt vector numbers from the SCU instead of the SH-2's
-     * auto-vectors, so SCU sources reach vectors 0x40-0x5F. */
-    REG16(SH2_ICR) = 0x0001;
+    titan_cpu_interrupts_init();
 
     /* The "do nothing" handler lives at a fixed address programs use. */
     memcpy((void *)BIOS_DEFAULT_HDLR, (const void *)titan_default_handler, 4);

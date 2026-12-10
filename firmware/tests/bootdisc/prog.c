@@ -15,7 +15,22 @@
 
 
 
+/* [15] semaphore results, [16] master vector defaults, [17] slave defaults. */
+
 typedef void (*fn_t)(void);
+
+static __attribute__((noinline)) uint32_t vector_defaults(void)
+{
+    return *(volatile uint16_t *)0xFFFFFE60 == 0x0F00 &&
+           *(volatile uint16_t *)0xFFFFFE62 == 0x6061 &&
+           *(volatile uint16_t *)0xFFFFFE64 == 0x6263 &&
+           *(volatile uint16_t *)0xFFFFFE66 == 0x6465 &&
+           *(volatile uint16_t *)0xFFFFFE68 == 0x6600 &&
+           *(volatile uint16_t *)0xFFFFFEE4 == 0x6869 &&
+           *(volatile uint32_t *)0xFFFFFF0C == 0x6E &&
+           *(volatile uint32_t *)0xFFFFFFA0 == 0x6D &&
+           *(volatile uint32_t *)0xFFFFFFA8 == 0x6C;
+}
 #define BIOS_FN(addr) (*(void **)(addr))
 
 /* Backup library structures (libyaul bup.h; 4-byte device entries as games
@@ -70,6 +85,7 @@ extern void slave_entry(void);
 
 void slave(void)
 {
+    RESULTS[17] = vector_defaults();
     for (;;) {
         RESULTS[2] = 0x5A7E0001;
     }
@@ -108,6 +124,7 @@ void start(void)
     RESULTS[8] = *(volatile uint16_t *)0x25890008 & 0x0020;
 
     semaphore_test();
+    RESULTS[16] = vector_defaults();
 
 #ifndef TEST_CLOCK
 #define TEST_CLOCK 1
