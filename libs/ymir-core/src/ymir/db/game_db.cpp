@@ -85,6 +85,7 @@ static const std::unordered_map<std::string_view, GameInfo> kGameInfosByCode = {
     {"T-4503G",    {.flags = ForceSH2Cache}}, // Dino Island (Japan) -- glitched palette due to SCU DMA parameters being overwritten before starting transfer of palette data
     {"GS-9184",    {.flags = ForceSH2Cache}}, // Dragon Force II (Japan) (Rev A) -- black screen (jump to 0) when entering 100 vs 100 battle
     {"T-23402G",   {.flags = ForceSH2Cache}}, // Hissatsu! (Japan) -- crash at startup
+    {"T-8125H",    {.flags = ForceSH2Cache}}, // Space Jam (USA) -- freezes when entering the first minigame
     //{"T-6002G",    {.flags = ForceSH2Cache}}, // Metal Fighter Miku (Japan) -- black screen after start menu
     //{"T-5013H",    {.flags = ForceSH2Cache}}, // Soviet Strike (Europe, France, Germany, USA) -- flickering VDP1 graphics
     //{"T-10621G",   {.flags = ForceSH2Cache}}, // Soviet Strike (Japan) -- flickering VDP1 graphics
