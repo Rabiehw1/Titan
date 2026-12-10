@@ -314,7 +314,13 @@ void SCU::AcknowledgeExternalInterrupt() {
                                  (m_pendingIntrIndex <= 15 ? "internal" : "external"), m_pendingIntrIndex);
         TraceAcknowledgeInterrupt(m_tracer, m_pendingIntrIndex);
 
+        const uint32 acknowledged = 1u << m_pendingIntrIndex;
+        m_intrStatus.u32 &= ~acknowledged;
+        if (m_pendingIntrIndex >= 16) {
+            m_abusIntrsPendingAck |= acknowledged >> 16;
+        }
         m_pendingIntrLevel = 0;
+        m_pendingIntrIndex = 0;
 
         m_intrMask.u32 = 0xBFFF;
     }
@@ -501,6 +507,13 @@ void SCU::LoadState(const savestate::SCUSaveState &state) {
     m_abusIntrsPendingAck = state.abusIntrsPendingAck;
     m_pendingIntrLevel = state.pendingIntrLevel & 0xF;
     m_pendingIntrIndex = state.pendingIntrIndex & 0x1F;
+    if (m_pendingIntrLevel > 0 && (m_intrStatus.u32 & (1u << m_pendingIntrIndex)) == 0) {
+        // Older save states removed the selected source from IST before acknowledgment.
+        m_intrStatus.u32 |= 1u << m_pendingIntrIndex;
+        if (m_pendingIntrIndex >= 16) {
+            m_abusIntrsPendingAck &= ~(1u << (m_pendingIntrIndex - 16));
+        }
+    }
 
     m_timer0Compare = state.timer0Compare;
     m_timer0Counter = state.timer0Counter;
@@ -574,54 +587,33 @@ void SCU::WriteCartridge(uint32 address, T value) {
 }
 
 FORCE_INLINE void SCU::UpdateMasterInterruptLevel() {
-    if (m_pendingIntrLevel > 0) {
-        return;
-    }
-
-    const uint16 internalBits = m_intrStatus.internal & ~m_intrMask.internal;
-    const uint16 externalBits = m_intrMask.ABus_ExtIntrs ? m_intrStatus.external : 0u;
-    if (internalBits == 0 && externalBits == 0) {
-        return;
-    }
+    const uint16 internalBits = m_intrStatus.internal & ~m_intrMask.internal & 0x3FFFu;
+    const uint16 externalBits = m_intrMask.ABus_ExtIntrs ? m_intrStatus.external & ~m_abusIntrsPendingAck : 0u;
 
     const uint16 internalIndex = std::countr_zero(internalBits);
     const uint16 externalIndex = std::countr_zero(externalBits);
-
-    static constexpr uint32 kInternalLevels[] = {0xF, 0xE, 0xD, 0xC, 0xB, 0xA, 0x9, 0x8, //
-                                                 0x8, 0x6, 0x6, 0x5, 0x3, 0x2, 0x0, 0x0, //
-                                                 0x0};
-    static constexpr uint32 kExternalLevels[] = {0x7, 0x7, 0x7, 0x7, 0x4, 0x4, 0x4, 0x4, //
-                                                 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, //
-                                                 0x0};
+    static constexpr uint8 kInternalLevels[] = {0xF, 0xE, 0xD, 0xC, 0xB, 0xA, 0x9, 0x8, //
+                                                0x8, 0x6, 0x6, 0x5, 0x3, 0x2, 0x0, 0x0, //
+                                                0x0};
+    static constexpr uint8 kExternalLevels[] = {0x7, 0x7, 0x7, 0x7, 0x4, 0x4, 0x4, 0x4, //
+                                                0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, //
+                                                0x0};
     const uint8 internalLevel = kInternalLevels[internalIndex];
     const uint8 externalLevel = kExternalLevels[externalIndex];
-    devlog::trace<grp::intr>("Intr states:  {:04X} {:04X}", m_intrStatus.internal, m_intrStatus.external);
-    devlog::trace<grp::intr>("Intr masks:   {:04X} {:04X} {:04X}", (uint16)m_intrMask.internal,
-                             m_intrMask.ABus_ExtIntrs * 0xFFFF, m_abusIntrsPendingAck);
-    devlog::trace<grp::intr>("Intr bits:    {:04X} {:04X}", internalBits, externalBits);
-    devlog::trace<grp::intr>("Intr indices: {:X} {:X}", internalIndex, externalIndex);
-    devlog::trace<grp::intr>("Intr levels:  {:X} {:X}", internalLevel, externalLevel);
+    const uint8 level = std::max(internalLevel, externalLevel);
+    const uint8 index = level == 0 ? 0 : internalLevel >= externalLevel ? internalIndex : externalIndex + 16;
 
-    if (internalLevel >= externalLevel) {
-        devlog::trace<grp::intr>("Raising internal interrupt {:X}, level {:X}", internalIndex, internalLevel);
-        TraceRaiseInterrupt(m_tracer, internalIndex, internalLevel);
-
-        m_pendingIntrLevel = internalLevel;
-        m_pendingIntrIndex = internalIndex;
-        m_intrStatus.internal &= ~(1u << internalIndex);
-
-        m_cbExternalMasterInterrupt(internalLevel, internalIndex + 0x40);
-    } else if (~m_abusIntrsPendingAck & (1u << externalIndex)) {
-        devlog::trace<grp::intr>("Raising external interrupt {:X}, level {:X}", externalIndex, externalLevel);
-        TraceRaiseInterrupt(m_tracer, externalIndex + 16, externalLevel);
-
-        m_pendingIntrLevel = externalLevel;
-        m_pendingIntrIndex = externalIndex + 16;
-        m_intrStatus.external &= ~(1u << externalIndex);
-
-        m_abusIntrsPendingAck |= 1u << externalIndex;
-        m_cbExternalMasterInterrupt(externalLevel, externalIndex + 0x50);
+    // The highest unmasked request drives IRL until the SH-2 accepts it.
+    // Leave it in IST so a higher-priority request can replace it while SR blocks it.
+    if (level == m_pendingIntrLevel && index == m_pendingIntrIndex) {
+        return;
     }
+    m_pendingIntrLevel = level;
+    m_pendingIntrIndex = index;
+    if (level != 0) {
+        TraceRaiseInterrupt(m_tracer, index, level);
+    }
+    m_cbExternalMasterInterrupt(level, level != 0 ? index + 0x40 : 0);
 }
 
 FORCE_INLINE static uint32 AdjustZeroSizeXferCount(uint32 level, uint32 xferCount) {
@@ -1711,10 +1703,30 @@ FORCE_INLINE void SCU::WriteRegByte(uint32 address, uint8 value) {
         }
         break;
 
-    case 0xA4: m_intrStatus.u32 &= (value << 24u) | 0x00FFFFFF; break; // (IST) Interrupt Status (bits 24-31)
-    case 0xA5: m_intrStatus.u32 &= (value << 16u) | 0xFF00FFFF; break; // (IST) Interrupt Status (bits 16-23)
-    case 0xA6: m_intrStatus.u32 &= (value << 8u) | 0xFFFF00FF; break;  // (IST) Interrupt Status (bits 8-15)
-    case 0xA7: m_intrStatus.u32 &= (value << 0u) | 0xFFFFFF00; break;  // (IST) Interrupt Status (bits 0-7)
+    case 0xA4:
+        m_intrStatus.u32 &= (value << 24u) | 0x00FFFFFF;
+        if constexpr (!poke) {
+            UpdateMasterInterruptLevel();
+        }
+        break;
+    case 0xA5:
+        m_intrStatus.u32 &= (value << 16u) | 0xFF00FFFF;
+        if constexpr (!poke) {
+            UpdateMasterInterruptLevel();
+        }
+        break;
+    case 0xA6:
+        m_intrStatus.u32 &= (value << 8u) | 0xFFFF00FF;
+        if constexpr (!poke) {
+            UpdateMasterInterruptLevel();
+        }
+        break;
+    case 0xA7:
+        m_intrStatus.u32 &= (value << 0u) | 0xFFFFFF00;
+        if constexpr (!poke) {
+            UpdateMasterInterruptLevel();
+        }
+        break;
 
     case 0xA8: break; // (AIACK) A-Bus Interrupt Acknowledge (bits 24-31)
     case 0xA9: break; // (AIACK) A-Bus Interrupt Acknowledge (bits 16-23)
@@ -1988,6 +2000,7 @@ FORCE_INLINE void SCU::WriteRegWord(uint32 address, uint16 value) {
             m_intrStatus.u32 = value;
         } else {
             m_intrStatus.u32 &= value;
+            UpdateMasterInterruptLevel();
         }
         break;
     case 0xA6: // (IST) Interrupt Status (bits 0-15)
@@ -1995,6 +2008,7 @@ FORCE_INLINE void SCU::WriteRegWord(uint32 address, uint16 value) {
             m_intrStatus.u32 = value & 0xBFFF;
         } else {
             m_intrStatus.u32 &= value;
+            UpdateMasterInterruptLevel();
         }
         break;
 
@@ -2187,6 +2201,7 @@ FORCE_INLINE void SCU::WriteRegLong(uint32 address, uint32 value) {
             m_intrStatus.u32 = value & 0xFFFFBFFF;
         } else {
             m_intrStatus.u32 &= value;
+            UpdateMasterInterruptLevel();
         }
         break;
     case 0xA8: // (AIACK) A-Bus Interrupt Acknowledge
