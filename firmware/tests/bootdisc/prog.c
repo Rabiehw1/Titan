@@ -97,6 +97,7 @@ static __attribute__((interrupt_handler)) void slave_timer(void)
 
 void slave(void)
 {
+    RESULTS[26] = (*(volatile uint8_t *)0xFFFFFE10u >> 7) & 1u;
     RESULTS[17] = vector_defaults();
     ((void (*)(uint32_t, fn_t))BIOS_FN(0x06000310))(0x65, slave_timer);
     fn_t (*get_vector)(uint32_t) = (fn_t (*)(uint32_t))BIOS_FN(0x06000314);

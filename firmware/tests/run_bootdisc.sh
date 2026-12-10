@@ -45,6 +45,7 @@ check "${21}" 00000003 "SCU routes higher-priority interrupts and withdraws them
 check "${23}" 00000001 "system clock changes stop both SCU timers"
 check "${24}" 00000001 "clock service returns once VBlank-out is available"
 check "${25}" 00000001 "the SCU dispatcher is restored in a relocated master vector table"
+check "${26}" 00000001 "SSHON enables the slave input-capture interrupt"
 set -- $(echo "$out" | sed -n 's/^06000D00: //p')
 check "$1" 00000002 "two trap records"
 check "$2 $4 $5" "000005E4 00000011 00000022" "ROM trap record (address, arguments)"
