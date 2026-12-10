@@ -59,6 +59,8 @@ CDBlock::CDBlock(core::Scheduler &scheduler, media::CDInterface &cdif, const med
 
     m_driveStateUpdateEvent = m_scheduler.RegisterEvent(core::events::CDBlockDriveState, this, OnDriveStateUpdateEvent);
     m_commandExecEvent = m_scheduler.RegisterEvent(core::events::CDBlockCommand, this, OnCommandExecEvent);
+    m_selectorResetEvent =
+        m_scheduler.RegisterEvent(core::events::CDBlockSelectorReset, this, OnSelectorResetEvent);
 
     config.readSpeedFactor.Observe([&](uint8 factor) {
         m_readSpeedFactor = std::clamp<uint8>(factor, 2u, 200u);
@@ -74,6 +76,8 @@ CDBlock::CDBlock(core::Scheduler &scheduler, media::CDInterface &cdif, const med
         if (!m_eventsEnabled) {
             m_scheduler.Cancel(m_driveStateUpdateEvent);
             m_scheduler.Cancel(m_commandExecEvent);
+            m_scheduler.Cancel(m_selectorResetEvent);
+            m_selectorResetFlags = 0;
         }
     });
 
@@ -86,6 +90,8 @@ CDBlock::CDBlock(core::Scheduler &scheduler, media::CDInterface &cdif, const med
 }
 
 void CDBlock::Reset(bool hard) {
+    m_scheduler.Cancel(m_selectorResetEvent);
+    m_selectorResetFlags = 0;
     m_CR.fill(0);
 
     m_RR[0] = 0x0043; // ' C'
@@ -214,6 +220,7 @@ void CDBlock::UpdateClockRatios(const sys::ClockRatios &clockRatios) {
     // Drive state updates is counted in thirds, as explained in cdblock_defs.hpp
     m_scheduler.SetEventCountFactor(m_driveStateUpdateEvent, clockRatios.CDBlockNum * 3, clockRatios.CDBlockDen);
     m_scheduler.SetEventCountFactor(m_commandExecEvent, clockRatios.CDBlockNum, clockRatios.CDBlockDen);
+    m_scheduler.SetEventCountFactor(m_selectorResetEvent, clockRatios.CDBlockNum, clockRatios.CDBlockDen);
 }
 
 void CDBlock::OnDiscLoaded() {
@@ -409,6 +416,7 @@ void CDBlock::SaveState(savestate::CDBlockSaveState &state) const {
     }
 
     state.cdDeviceConnection = m_cdDeviceConnection;
+    state.selectorResetFlags = m_selectorResetFlags;
     state.lastCDWritePartition = m_lastCDWritePartition;
 
     state.calculatedPartitionSize = m_calculatedPartitionSize;
@@ -542,6 +550,7 @@ void CDBlock::LoadState(const savestate::CDBlockSaveState &state) {
     }
 
     m_cdDeviceConnection = state.cdDeviceConnection;
+    m_selectorResetFlags = state.selectorResetFlags;
     m_lastCDWritePartition = state.lastCDWritePartition;
 
     m_calculatedPartitionSize = state.calculatedPartitionSize;
@@ -563,7 +572,17 @@ void CDBlock::OnDriveStateUpdateEvent(core::EventContext &eventContext, void *us
 
 void CDBlock::OnCommandExecEvent(core::EventContext &eventContext, void *userContext) {
     auto &cdb = *static_cast<CDBlock *>(userContext);
+    // Connection queries can overlap a global selector reset. Other commands
+    // observe the completed reset before operating on the selectors.
+    if (cdb.m_selectorResetFlags != 0 && bit::extract<8, 15>(cdb.m_CR[0]) != 0x31) {
+        cdb.m_scheduler.Cancel(cdb.m_selectorResetEvent);
+        cdb.CompleteSelectorReset();
+    }
     cdb.ProcessCommand();
+}
+
+void CDBlock::OnSelectorResetEvent(core::EventContext &, void *userContext) {
+    static_cast<CDBlock *>(userContext)->CompleteSelectorReset();
 }
 
 template <mem_primitive T>
@@ -2605,67 +2624,71 @@ void CDBlock::CmdResetSelector() {
     // <blank>
     const uint8 resetFlags = bit::extract<0, 7>(m_CR[0]);
 
-    bool reject = false;
-    if (resetFlags == 0) {
-        const uint8 partitionNumber = bit::extract<8, 15>(m_CR[2]);
-        devlog::trace<grp::base>("Clearing buffer partition {}", partitionNumber);
-        if (partitionNumber < kNumFilters) {
-            m_partitionManager.Clear(partitionNumber);
-        } else {
-            reject = true;
-        }
-    } else {
-        const bool clearBufferData = bit::test<2>(resetFlags);
-        const bool clearPartitionOutputs = bit::test<3>(resetFlags);
-        const bool clearFilterConditions = bit::test<4>(resetFlags);
-        const bool clearFilterInputs = bit::test<5>(resetFlags);
-        const bool clearFilterPassOutputs = bit::test<6>(resetFlags);
-        const bool clearFilterFailOutputs = bit::test<7>(resetFlags);
-
-        if (clearBufferData) {
-            devlog::debug<grp::base>("Clearing all buffer partitions");
-            m_partitionManager.Reset();
-        }
-        if (clearPartitionOutputs) {
-            devlog::debug<grp::base>("Clearing all partition output connectors");
-            // TODO: clear device inputs and filter inputs connected to partition outputs
-        }
-        if (clearFilterConditions) {
-            devlog::debug<grp::base>("Clearing all filter conditions");
-            for (auto &filter : m_filters) {
-                filter.ResetConditions();
-            }
-        }
-        if (clearFilterInputs) {
-            devlog::debug<grp::base>("Clearing all filter input connectors");
-            for (auto &filter : m_filters) {
-                filter.failOutput = Filter::kDisconnected;
-            }
-            m_cdDeviceConnection = Filter::kDisconnected;
-        }
-        if (clearFilterPassOutputs) {
-            devlog::debug<grp::base>("Clearing all filter pass output connectors");
-            for (int i = 0; auto &filter : m_filters) {
-                filter.passOutput = i;
-                i++;
-            }
-        }
-        if (clearFilterFailOutputs) {
-            devlog::debug<grp::base>("Clearing all filter fail output connectors");
-            for (auto &filter : m_filters) {
-                filter.failOutput = Filter::kDisconnected;
-            }
-        }
-    }
-
-    // Output structure: standard CD status data
-    if (reject) {
-        ReportCDStatus(kStatusReject);
-    } else {
+    if (resetFlags != 0) {
+        // CMOK acknowledges the command. ESEL is raised once the global
+        // reset finishes, leaving the existing connections visible until then.
+        m_selectorResetFlags = resetFlags;
+        m_scheduler.ScheduleFromNow(m_selectorResetEvent, 400);
         ReportCDStatus();
+        SetInterrupt(kHIRQ_CMOK);
+        return;
     }
 
+    const uint8 partition = bit::extract<8, 15>(m_CR[2]);
+    if (partition < kNumFilters) {
+        m_partitionManager.Clear(partition);
+        ReportCDStatus();
+    } else {
+        ReportCDStatus(kStatusReject);
+    }
     SetInterrupt(kHIRQ_CMOK | kHIRQ_ESEL);
+}
+
+void CDBlock::CompleteSelectorReset() {
+    const uint8 resetFlags = m_selectorResetFlags;
+    m_selectorResetFlags = 0;
+    const bool clearBufferData = bit::test<2>(resetFlags);
+    const bool clearPartitionOutputs = bit::test<3>(resetFlags);
+    const bool clearFilterConditions = bit::test<4>(resetFlags);
+    const bool clearFilterInputs = bit::test<5>(resetFlags);
+    const bool clearFilterPassOutputs = bit::test<6>(resetFlags);
+    const bool clearFilterFailOutputs = bit::test<7>(resetFlags);
+
+    if (clearBufferData) {
+        devlog::debug<grp::base>("Clearing all buffer partitions");
+        m_partitionManager.Reset();
+    }
+    if (clearPartitionOutputs) {
+        devlog::debug<grp::base>("Clearing all partition output connectors");
+        // TODO: clear device inputs and filter inputs connected to partition outputs
+    }
+    if (clearFilterConditions) {
+        devlog::debug<grp::base>("Clearing all filter conditions");
+        for (auto &filter : m_filters) {
+            filter.ResetConditions();
+        }
+    }
+    if (clearFilterInputs) {
+        devlog::debug<grp::base>("Clearing all filter input connectors");
+        for (auto &filter : m_filters) {
+            filter.failOutput = Filter::kDisconnected;
+        }
+        m_cdDeviceConnection = Filter::kDisconnected;
+    }
+    if (clearFilterPassOutputs) {
+        devlog::debug<grp::base>("Clearing all filter pass output connectors");
+        for (int i = 0; auto &filter : m_filters) {
+            filter.passOutput = i;
+            i++;
+        }
+    }
+    if (clearFilterFailOutputs) {
+        devlog::debug<grp::base>("Clearing all filter fail output connectors");
+        for (auto &filter : m_filters) {
+            filter.failOutput = Filter::kDisconnected;
+        }
+    }
+    SetInterrupt(kHIRQ_ESEL);
 }
 
 void CDBlock::CmdGetBufferSize() {

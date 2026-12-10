@@ -36,7 +36,8 @@ namespace ymir::savestate {
 //  16 = 0.4.0-dev  (aae1dbef2cdba5b2666ba6e5a95f29b7ca9e8b53)
 //  17 = 0.4.0
 //  18 = 0.4.2
-inline constexpr uint32 kVersion = 18;
+//  19 = deferred CD selector reset
+inline constexpr uint32 kVersion = 19;
 
 } // namespace ymir::savestate
 
@@ -52,8 +53,12 @@ void serialize(Archive &ar, SchedulerSaveState &s, const uint32 version) {
     // - Changed fields
     //   - events increased from 6 to 7; new event was never used before this version
     ar(s.currCount);
-    if (version >= 10) {
+    if (version >= 19) {
         ar(s.events);
+    } else if (version >= 10) {
+        std::array<SchedulerSaveState::EventState, 7> events{};
+        ar(events);
+        std::copy(events.begin(), events.end(), s.events.begin());
     } else {
         std::array<SchedulerSaveState::EventState, 6> events{};
         ar(events);
@@ -62,6 +67,9 @@ void serialize(Archive &ar, SchedulerSaveState &s, const uint32 version) {
         s.events[6].countNumerator = 1;
         s.events[6].countDenominator = 1;
         s.events[6].id = core::events::CDBlockLLEDriveState;
+    }
+    if (version < 19) {
+        s.events[7] = {~uint64{0}, 1, 1, core::events::CDBlockSelectorReset};
     }
 }
 
@@ -1392,6 +1400,11 @@ void serialize(Archive &ar, CDBlockSaveState &s, SaveState &root, const uint32 v
     }
     ar(s.filters);
     ar(s.cdDeviceConnection, s.lastCDWritePartition);
+    if (version >= 19) {
+        ar(s.selectorResetFlags);
+    } else {
+        s.selectorResetFlags = 0;
+    }
     ar(s.calculatedPartitionSize);
     ar(s.getSectorLength, s.putSectorLength);
     ar(s.processingCommand);

@@ -66,10 +66,13 @@ private:
     core::Scheduler &m_scheduler;
     core::EventID m_driveStateUpdateEvent;
     core::EventID m_commandExecEvent;
+    core::EventID m_selectorResetEvent;
     bool m_eventsEnabled;
 
     static void OnDriveStateUpdateEvent(core::EventContext &eventContext, void *userContext);
     static void OnCommandExecEvent(core::EventContext &eventContext, void *userContext);
+    static void OnSelectorResetEvent(core::EventContext &eventContext, void *userContext);
+    void CompleteSelectorReset();
 
     alignas(uint64) std::array<uint16, 4> m_CR;
     alignas(uint64) std::array<uint16, 4> m_RR;
@@ -332,6 +335,7 @@ private:
     uint32 m_scratchBufferPutIndex;
 
     uint8 m_cdDeviceConnection;
+    uint8 m_selectorResetFlags = 0;
     uint8 m_lastCDWritePartition;
 
     uint32 m_calculatedPartitionSize;
