@@ -2,7 +2,7 @@ name: Titan compatibility trace
 
 on:
   push:
-    branches: [validation-remaining-saturn-exact]
+    branches: [validation-remaining-saturn-dark-savior]
 
 permissions:
   contents: read
