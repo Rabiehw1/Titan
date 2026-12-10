@@ -487,7 +487,7 @@ int main(int argc, char **argv) {
                 statusSCU.GetTimer0Counter(), statusSCU.GetTimer0Compare(), statusSCU.GetPendingInterruptIndex(),
                 statusSCU.GetPendingInterruptLevel());
     std::printf("frames: %u (rendered %u)\n", frames, g_frame.count);
-    std::printf("master PC=%08X PR=%08X SP=%08X\n", probe.PC(), probe.PR(), probe.R(15));
+    std::printf("master PC=%08X PR=%08X SP=%08X GBR=%08X\n", probe.PC(), probe.PR(), probe.R(15), probe.GBR());
     for (int r = 0; r < 15; r += 4) {
         std::printf("  R%-2d=%08X R%-2d=%08X R%-2d=%08X R%-2d=%08X\n", r, probe.R(r), r + 1, probe.R(r + 1), r + 2,
                     probe.R(r + 2), r + 3, r + 3 < 16 ? probe.R(r + 3) : 0);
