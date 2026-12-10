@@ -118,7 +118,8 @@
 /* --- Firmware entry points used across files ------------------------- */
 void titan_main(void);
 void titan_slave_main(void);
-void titan_scu_dispatch(uint32_t index);
+void (*titan_scu_prepare(uint32_t index))(void);
+void titan_scu_finish(void);
 void titan_services_init(void);
 void titan_cpu_interrupts_init(void);
 void titan_reboot(void);

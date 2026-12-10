@@ -96,7 +96,7 @@ _titan_halt_handler:
 .Lfault_info:   .long 0x26000CF0
 
 /* SCU interrupts 0x40-0x5F: each stub saves r0, puts its index in r0 and
- * joins the common path, which calls titan_scu_dispatch(index). */
+ * joins the common path and invokes the registered callback. */
     .macro scu_stub n
 _titan_scu_stub_\n:
     mov.l   r0, @-r15
@@ -121,7 +121,17 @@ _titan_scu_stub_\n:
     sts.l   mach, @-r15
     sts.l   macl, @-r15
     mov     r0, r4
-    mov.l   .Ldispatch, r1
+    mov.l   .Lscu_prepare, r1
+    jsr     @r1
+    nop
+    tst     r0, r0
+    bt      .Lscu_restore
+    /* A handler may switch tasks. Keep the saved register frame as the
+     * only stack state that crosses the callback, including its return. */
+    jsr     @r0
+    nop
+.Lscu_restore:
+    mov.l   .Lscu_finish, r1
     jsr     @r1
     nop
     lds.l   @r15+, macl
@@ -139,7 +149,8 @@ _titan_scu_stub_\n:
     nop
 
     .align 2
-.Ldispatch:     .long _titan_scu_dispatch
+.Lscu_prepare:  .long _titan_scu_prepare
+.Lscu_finish:   .long _titan_scu_finish
 
     .section .rodata
     .align 2
