@@ -19,6 +19,8 @@ int cd_init(void);
 int cd_status(void);
 /* Asks the drive to authenticate the disc and returns its result. */
 int cd_authenticate(void);
+void cd_init_legacy_start(uint32_t mode);
+void cd_init_legacy_finish(void);
 /* Reads `count` 2048-byte sectors starting at logical sector `lba` into
  * `dst`. Returns 0 on success. */
 /* Leaves the CD block for the program: clears the "disc changed" flag the

@@ -29,6 +29,8 @@
 #define BIOS_SLAVE_ENTRY    0x06000250u /* vector 0x94: slave entry point */
 #define BIOS_CD_PLAYER      0x0600026Cu /* -> run the CD player */
 #define BIOS_CHGUIPR        0x06000280u /* -> set SCU priority table */
+#define BIOS_CDINIT2        0x0600029Cu /* -> complete CD initialization */
+#define BIOS_CDINIT1        0x060002DCu /* -> start CD initialization */
 #define BIOS_SETUINT        0x06000300u /* -> set SCU interrupt handler */
 #define BIOS_GETUINT        0x06000304u /* -> get SCU interrupt handler */
 #define BIOS_SETSINT        0x06000310u /* -> set CPU interrupt handler */

@@ -5,6 +5,7 @@
  * Titan's own design.
  */
 #include "titan.h"
+#include "cd.h"
 #include "debug.h"
 #include "bup.h"
 
@@ -271,6 +272,8 @@ void titan_services_init(void)
     }
     REG32(BIOS_VDP2_IMAGE) = TITAN_VDP2_IMAGE;
     REG32(BIOS_CD_PLAYER) = (uint32_t)sys_cd_player;
+    REG32(BIOS_CDINIT1) = (uint32_t)cd_init_legacy_start;
+    REG32(BIOS_CDINIT2) = (uint32_t)cd_init_legacy_finish;
     REG32(BIOS_CHGUIPR) = (uint32_t)sys_chguipr;
     titan_bup_setup();
     REG32(BIOS_SETUINT) = (uint32_t)sys_setuint;

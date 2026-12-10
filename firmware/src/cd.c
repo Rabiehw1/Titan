@@ -78,12 +78,14 @@ int cd_init(void)
     return 0;
 }
 
-int cd_authenticate(void)
+static int authenticate_start(void)
+{
+    return command(0xE000, 0, 0, 0, HIRQ_EFLS, 0);
+}
+
+static int authenticate_finish(void)
 {
     struct cd_reply r;
-    if (command(0xE000, 0, 0, 0, HIRQ_EFLS, 0) < 0) {
-        return -1;
-    }
     if (wait_hirq(HIRQ_EFLS)) {
         return -1;
     }
@@ -98,6 +100,27 @@ int cd_authenticate(void)
         return -1;
     }
     return r.cr[1];
+}
+
+int cd_authenticate(void)
+{
+    return authenticate_start() < 0 ? -1 : authenticate_finish();
+}
+
+/* The legacy SYS_CDINIT1(3)/SYS_CDINIT2 pair can be called again after
+ * boot, for example when a program was loaded through a development cart. */
+void cd_init_legacy_start(uint32_t mode)
+{
+    if (mode == 3 && cd_init() == 0) {
+        authenticate_start();
+    }
+}
+
+void cd_init_legacy_finish(void)
+{
+    if (authenticate_finish() >= 0) {
+        cd_handoff();
+    }
 }
 
 /* Sectors in buffer partition 0. */
