@@ -677,7 +677,12 @@ T SH2::MemRead(uint32 address) {
                             if constexpr (instrFetch) {
                                 // The instruction already accounts for one core cycle. Charge the
                                 // remaining bus time for the entire 16-byte fetch on a miss.
-                                m_cyclesExecuted += CacheLineReadCycles(baseAddress) - 1;
+                                const uint32 physical = baseAddress & 0x7FFFFFF;
+                                const bool workRamHigh = physical >= 0x6000000;
+                                const uint64 fillCycles = workRamHigh
+                                                              ? 7
+                                                              : 4 * m_bus.GetAccessCycles<uint32, false>(physical);
+                                m_cyclesExecuted += fillCycles - 1;
                             }
                             for (uint32 offset = 0; offset < 16; offset += 4) {
                                 const uint32 addressInc = (address + 4 + offset) & 0xC;
@@ -970,34 +975,22 @@ template <mem_primitive T>
     util::unreachable();
 }
 
-FORCE_INLINE_EX uint64 SH2::CacheLineReadCycles(uint32 address) {
-    const uint32 physical = address & 0x7FF'FFFF;
-    // Work RAM high has a burst cycle. Work RAM low takes four independent
-    // longword reads. See Sega's Work RAM High & Low programming notes.
-    if (physical >= 0x600'0000) {
-        return 7;
-    }
-    if (physical >= 0x020'0000 && physical <= 0x02F'FFFF) {
-        return 4 * 14;
-    }
-    return 4 * m_bus.GetAccessCycles<uint32, false>(physical);
-}
-
 template <mem_primitive T, bool write, bool emulateCache>
 FORCE_INLINE_EX uint64 SH2::AccessCycles(uint32 address) {
     const uint32 partition = (address >> 29u) & 0b111;
     switch (partition) {
     case 0b000: // cache
         if constexpr (emulateCache && !write) {
-            if (m_cache.CCR.CE) {
-                const CacheEntry &entry = m_cache.GetEntry(address);
-                if (IsValidCacheWay(entry.FindWay(address))) {
-                    return 1;
-                }
-                const auto index = bit::extract<4, 9>(address);
-                if (IsValidCacheWay(m_cache.GetWayFromLRU<false>(m_cache.GetLRU(index)))) {
-                    return CacheLineReadCycles(address);
-                }
+            // Check for cache hit
+            CacheEntry &entry = m_cache.GetEntry(address);
+            uint32 way = entry.FindWay(address);
+
+            if (IsValidCacheWay(way)) {
+                return 1;
+            } else {
+                // Cache miss - fill cache line
+                // TODO: stall bus for 4 accesses
+                return m_bus.GetAccessCycles<T, write>(address);
             }
         } else if constexpr (!emulateCache) {
             // Simplified model - assume cache hits on all accesses to cached area
