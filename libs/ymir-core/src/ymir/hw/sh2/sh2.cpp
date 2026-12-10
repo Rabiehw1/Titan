@@ -734,7 +734,7 @@ T SH2::MemRead(uint32 address) {
             return value;
         }
     }
-    case 0b100: [[fallthrough]];
+    case 0b100: return static_cast<T>(~0u);
     case 0b110: // cache data array
     {
         const T value = m_cache.ReadDataArray<T>(address);
