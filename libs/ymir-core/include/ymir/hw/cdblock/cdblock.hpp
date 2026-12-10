@@ -332,6 +332,8 @@ private:
     uint32 m_scratchBufferPutIndex;
 
     uint8 m_cdDeviceConnection;
+    uint8 m_previousSelectorConnection = 0xFF;
+    bool m_queryDuringSelectorReset = false;
     uint8 m_lastCDWritePartition;
 
     uint32 m_calculatedPartitionSize;

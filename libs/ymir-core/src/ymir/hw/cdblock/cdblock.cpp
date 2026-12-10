@@ -152,6 +152,7 @@ void CDBlock::Reset(bool hard) {
     for (auto &filter : m_filters) {
         filter.Reset();
     }
+    m_queryDuringSelectorReset = false;
     m_cdDeviceConnection = Filter::kDisconnected;
     m_lastCDWritePartition = 0xFF;
 
@@ -1730,6 +1731,9 @@ void CDBlock::SetupCommand() {
 }
 
 FORCE_INLINE void CDBlock::ProcessCommand() {
+    if (bit::extract<8, 15>(m_CR[0]) != 0x31) {
+        m_queryDuringSelectorReset = false;
+    }
     devlog::trace<grp::cmd>("Processing command {:04X} {:04X} {:04X} {:04X}", m_CR[0], m_CR[1], m_CR[2], m_CR[3]);
     TraceProcessCommand(m_tracer, m_CR[0], m_CR[1], m_CR[2], m_CR[3]);
 
@@ -2316,7 +2320,9 @@ void CDBlock::CmdGetCDDeviceConnection() {
     // <blank>
     m_RR[0] = GetStatusCode() << 8u;
     m_RR[1] = 0x0000;
-    m_RR[2] = m_cdDeviceConnection << 8u;
+    const uint8 connection = m_queryDuringSelectorReset ? m_previousSelectorConnection : m_cdDeviceConnection;
+    m_queryDuringSelectorReset = false;
+    m_RR[2] = connection << 8u;
     m_RR[3] = 0x0000;
 
     SetInterrupt(kHIRQ_CMOK);
@@ -2641,6 +2647,8 @@ void CDBlock::CmdResetSelector() {
             for (auto &filter : m_filters) {
                 filter.failOutput = Filter::kDisconnected;
             }
+            m_previousSelectorConnection = m_cdDeviceConnection;
+            m_queryDuringSelectorReset = true;
             m_cdDeviceConnection = Filter::kDisconnected;
         }
         if (clearFilterPassOutputs) {
