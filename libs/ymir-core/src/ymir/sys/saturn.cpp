@@ -758,9 +758,7 @@ void Saturn::ConfigureAccessCycles(bool fastTimings) {
         mainBus.SetAccessCycles(0x5D0'0000, 0x5D7'FFFF, 14, 2, 14, 2, 14, 2);    // VDP1 registers
         mainBus.SetAccessCycles(0x5E0'0000, 0x5FB'FFFF, 20, 2, 20, 2, 20, 2);    // VDP2 VRAM, CRAM, registers
         mainBus.SetAccessCycles(0x5FE'0000, 0x5FE'FFFF, 4, 2, 4, 2, 4, 2);       // SCU registers
-        // High Work RAM single accesses use the hardware timing from misctest.
-        // Cached reads and SDRAM cache-line bursts use their own SH-2 timings.
-        mainBus.SetAccessCycles(0x600'0000, 0x7FF'FFFF, 8, 8, 8, 8, 8, 8);
+        mainBus.SetAccessCycles(0x600'0000, 0x7FF'FFFF, 2, 2, 2, 2, 2, 2);       // High Work RAM
 
         // The timings below pass misctest, but are too slow in practice due to inaccurate SH2 cache, write buffer and
         // BSC emulation
@@ -783,6 +781,7 @@ void Saturn::ConfigureAccessCycles(bool fastTimings) {
         // mainBus.SetAccessCycles(0x5D0'0000, 0x5D7'FFFF, 29, 29, 29, 29, 29, 29); // VDP1 registers
         // mainBus.SetAccessCycles(0x5E0'0000, 0x5FB'FFFF, 40, 40, 40, 40, 40, 40); // VDP2 VRAM, CRAM, registers
         // mainBus.SetAccessCycles(0x5FE'0000, 0x5FE'FFFF, 8, 8, 8, 8, 8, 8);       // SCU registers
+        // mainBus.SetAccessCycles(0x600'0000, 0x7FF'FFFF, 8, 8, 8, 8, 8, 8);       // High Work RAM
     }
 }
 
