@@ -1,3 +1,4 @@
+#include <ymir/savestate/savestate_scsp.hpp>
 // fwrun: runs an IPL image (and optionally a disc) headless on Titan's emulator
 // core, for testing Titan's clean-room firmware.
 //
@@ -436,6 +437,17 @@ int main(int argc, char **argv) {
         std::printf("  R%-2d=%08X R%-2d=%08X R%-2d=%08X R%-2d=%08X\n", r, probe.R(r), r + 1, probe.R(r + 1), r + 2,
                     probe.R(r + 2), r + 3, r + 3 < 16 ? probe.R(r + 3) : 0);
     }
+    const auto sound = std::make_unique<ymir::savestate::SCSPSaveState>();
+    saturn->SCSP.SaveState(*sound);
+    std::printf("sound enabled=%u PC=%08X SR=%04X SP=%08X IRL=%u SCIEB=%03X SCIPD=%03X MCIEB=%03X MCIPD=%03X\n",
+                unsigned(sound->m68kEnabled), sound->m68k.PC, sound->m68k.SR, sound->m68k.DA[15],
+                unsigned(sound->m68k.extIntrLevel), sound->SCIEB, sound->SCIPD, sound->MCIEB, sound->MCIPD);
+    for (unsigned i = 0; i < 8; ++i) {
+        std::printf("sound D%u=%08X A%u=%08X\n", i, sound->m68k.DA[i], i, sound->m68k.DA[8+i]);
+    }
+    const auto &slave = saturn->slaveSH2.GetProbe();
+    std::printf("slave PC=%08X PR=%08X SP=%08X SR=%08X VBR=%08X\n", slave.PC(), slave.PR(), slave.R(15),
+                slave.SR().u32, slave.VBR());
     PrintLog(*saturn);
     if (g_vdp2Regs) {
         const auto &regs = saturn->VDP.GetProbe().GetVDP2Regs();

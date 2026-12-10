@@ -2,7 +2,7 @@ name: Titan compatibility trace
 
 on:
   push:
-    branches: [validation-compatibility-50-diagnostics]
+    branches: [validation-remaining-saturn-probes]
 
 permissions:
   contents: read
