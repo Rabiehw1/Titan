@@ -734,7 +734,12 @@ T SH2::MemRead(uint32 address) {
             return value;
         }
     }
-    case 0b100: [[fallthrough]];
+    case 0b100:
+        // Dark Savior's intro collision scan reaches these undocumented upper aliases.
+        if (m_openBusUpperCacheMirrors && (address & 0x18000000u) != 0) {
+            return static_cast<T>(~0u);
+        }
+        [[fallthrough]];
     case 0b110: // cache data array
     {
         const T value = m_cache.ReadDataArray<T>(address);

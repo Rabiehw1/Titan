@@ -880,6 +880,7 @@ void Saturn::OnMediaChanged() {
     auto hasFlag = [&](db::GameInfo::Flags flag) { return info && BitmaskEnum(info->flags).AnyOf(flag); };
     ConfigureAccessCycles(hasFlag(db::GameInfo::Flags::FastBusTimings));
     ForceSH2CacheEmulation(hasFlag(db::GameInfo::Flags::ForceSH2Cache));
+    masterSH2.SetOpenBusUpperCacheMirrors(hasFlag(db::GameInfo::Flags::OpenBusSH2UpperCacheMirrors));
     m_msh2StallPending = m_busHoggingHack = hasFlag(db::GameInfo::Flags::StallMSH2OnSSH2Start);
     SCSP.SetCPUClockShift(hasFlag(db::GameInfo::Flags::FastMC68EC000) ? 1 : 0);
     VDP.SetStallVDP1OnVRAMWrites(hasFlag(db::GameInfo::Flags::StallVDP1OnVRAMWrites));
