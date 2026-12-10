@@ -189,7 +189,7 @@ struct CallLog : ymir::debug::ISH2Tracer {
     }
     void ExecuteInstruction(uint32_t pc, uint16_t, bool) override {
         // Firmware entry points only (pc < 0x80000), with their arguments.
-        if (pc == g_atPC && pc < 0x80000) {
+        if (pc == g_atPC) {
             auto &p = saturn->masterSH2.GetProbe();
             std::printf("[%5u] at %08X r4=%08X r5=%08X r6=%08X r7=%08X PR=%08X\n", g_frameNo, pc, p.R(4), p.R(5),
                         p.R(6), p.R(7), p.PR());

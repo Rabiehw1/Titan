@@ -15,6 +15,7 @@ using UserEventID = IDtype; ///< The user ID type (for save states)
 
 namespace events {
 
+    inline constexpr UserEventID ScanlineProbe = 0x11;
     inline constexpr UserEventID VDPPhase = 0x10;             ///< VDP phase update
     inline constexpr UserEventID SCSPSample = 0x20;           ///< SCSP sample tick
     inline constexpr UserEventID CDBlockDriveState = 0x30;    ///< CD block drive state update
@@ -28,6 +29,6 @@ namespace events {
 /// @brief The total number of schedulable events.
 ///
 /// Must match the number of events defined in the `ymir::core::events` namespace.
-inline constexpr size_t kNumScheduledEvents = 7;
+inline constexpr size_t kNumScheduledEvents = 8;
 
 } // namespace ymir::core

@@ -3,7 +3,15 @@
 #include <ymir/util/bit_ops.hpp>
 #include <ymir/util/dev_log.hpp>
 
+#include <cstdlib>
+
 namespace ymir::vdp {
+
+static unsigned ReadProbeSetting(const char *name) {
+    const char *setting = std::getenv(name);
+    return setting ? static_cast<unsigned>(std::strtoul(setting, nullptr, 10)) : 0;
+}
+
 
 VDP::VDP(core::Scheduler &scheduler, core::Configuration &config)
     : m_renderer(std::make_unique<NullVDPRenderer>())
@@ -33,6 +41,11 @@ VDP::VDP(core::Scheduler &scheduler, core::Configuration &config)
 
     m_phaseUpdateEvent = scheduler.RegisterEvent(core::events::VDPPhase, this, OnPhaseUpdateEvent);
 
+    m_scanlineProbeEvent = scheduler.RegisterEvent(core::events::ScanlineProbe, this,
+        [](core::EventContext &, void *context) {
+            static_cast<VDP *>(context)->m_cbVBlankStateChange(false);
+        });
+
     Reset(true);
 
     UseSoftwareRenderer();
@@ -56,6 +69,7 @@ void VDP::Reset(bool hard) {
     BeginHPhaseActiveDisplay();
     BeginVPhaseActiveDisplay();
 
+    m_scheduler.Cancel(m_scanlineProbeEvent);
     m_scheduler.ScheduleFromNow(m_phaseUpdateEvent, GetPhaseCycles());
 }
 
@@ -447,7 +461,19 @@ FORCE_INLINE void VDP::VDP2WriteCRAM(uint32 address, T value) {
 
 template <bool peek>
 FORCE_INLINE uint16 VDP::VDP2ReadReg(uint32 address) const {
-    return m_state.VDP2ReadReg<peek>(address);
+    const uint16 value = m_state.VDP2ReadReg<peek>(address);
+    if constexpr (!peek) {
+        static const unsigned latchMode = ReadProbeSetting("TITAN_SCANLINE_PROBE_LATCH");
+        if (latchMode && (address & 0x1FEu) == 0x002 && m_state.VPhase == VerticalPhase::LastLine &&
+            !m_state.regs2.EXTEN.EXLTEN) {
+            if (latchMode == 3 || (latchMode == 1 && m_state.regs2.TVSTAT.HBLANK) ||
+                (latchMode == 2 && m_state.HPhase == HorizontalPhase::Sync)) {
+                m_state.regs2.VCNTLatch = m_state.regs2.TVMD.LSMDn == InterlaceMode::DoubleDensity
+                    ? m_state.regs2.TVSTAT.ODD ^ 1 : 0;
+            }
+        }
+    }
+    return value;
 }
 
 template <bool poke>
@@ -939,7 +965,12 @@ void VDP::BeginVPhaseLastLine() {
     m_renderer->VDP2BeginFrame();
 
     m_state.regs2.TVSTAT.VBLANK = 0;
-    m_cbVBlankStateChange(false);
+    static const unsigned outDelay = ReadProbeSetting("TITAN_SCANLINE_PROBE_OUT_DELAY");
+    if (outDelay) {
+        m_scheduler.ScheduleFromNow(m_scanlineProbeEvent, outDelay);
+    } else {
+        m_cbVBlankStateChange(false);
+    }
 }
 
 void VDP::VDP1SwapFramebuffer() {

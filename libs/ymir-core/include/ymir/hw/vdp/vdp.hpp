@@ -386,6 +386,7 @@ private:
 
     core::Scheduler &m_scheduler;
     core::EventID m_phaseUpdateEvent;
+    core::EventID m_scanlineProbeEvent;
 
     static void OnPhaseUpdateEvent(core::EventContext &eventContext, void *userContext);
 
