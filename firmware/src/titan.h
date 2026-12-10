@@ -35,6 +35,8 @@
 #define BIOS_GETSINT        0x06000314u /* -> get CPU interrupt handler */
 #define BIOS_CHGSYSCK       0x06000320u /* -> change system clock */
 #define BIOS_SYSCK          0x06000324u /* current clock: 0=320, 1=352 */
+#define BIOS_TASSEM         0x06000330u /* -> acquire semaphore */
+#define BIOS_CLRSEM         0x06000334u /* -> clear semaphore */
 #define BIOS_SETSCUIM       0x06000340u /* -> set SCU interrupt mask */
 #define BIOS_CHGSCUIM       0x06000344u /* -> change SCU interrupt mask */
 #define BIOS_SCUIM          0x06000348u /* current SCU interrupt mask */
@@ -43,6 +45,7 @@
 #define BIOS_DEFAULT_HDLR   0x0600083Cu /* "do nothing" handler (rte) */
 #define BIOS_PRIORITY_TABLE 0x06000A80u /* 32 entries: SR<<16 | SCU mask */
 #define BIOS_SEMAPHORES     0x06000B00u /* TAS.B semaphore bytes */
+#define BIOS_SEMAPHORE_COUNT 0x100u
 
 /* Titan's private work area (its own layout, not an interface). */
 #define TITAN_SCU_HANDLERS  0x06000C00u /* 32 handler pointers */

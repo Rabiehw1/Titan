@@ -93,6 +93,17 @@ void start(void)
     RESULTS[5] = sp;
     RESULTS[8] = *(volatile uint16_t *)0x25890008 & 0x0020;
 
+    uint32_t (*acquire)(uint32_t) = (uint32_t (*)(uint32_t))BIOS_FN(0x06000330);
+    void (*release)(uint32_t) = (void (*)(uint32_t))BIOS_FN(0x06000334);
+    const uint32_t first = acquire(0xFF);
+    const uint32_t second = acquire(0xFF);
+    const uint32_t independent = acquire(0);
+    release(0xFF);
+    const uint32_t after_release = acquire(0xFF);
+    release(0);
+    release(0xFF);
+    RESULTS[15] = (first << 12) | (second << 8) | (independent << 4) | after_release;
+
 #ifndef TEST_CLOCK
 #define TEST_CLOCK 1
 #endif

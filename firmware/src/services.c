@@ -127,6 +127,20 @@ static handler_t sys_getsint(uint32_t vector)
     return (handler_t)VECTORS_MASTER[vector & 0xFF];
 }
 
+static uint32_t sys_tassem(uint32_t index)
+{
+    const uintptr_t address = UNCACHED(BIOS_SEMAPHORES + index);
+    uint32_t acquired;
+    /* Both SH-2s operate on the same uncached byte with the hardware TAS. */
+    __asm__ volatile("tas.b @%1\n\tmovt %0" : "=r"(acquired) : "r"(address) : "t", "memory");
+    return acquired;
+}
+
+static void sys_clrsem(uint32_t index)
+{
+    REG8(UNCACHED(BIOS_SEMAPHORES + index)) = 0;
+}
+
 static void sys_setscuim(uint32_t mask)
 {
     REG32(BIOS_SCUIM) = mask;
@@ -265,13 +279,15 @@ void titan_services_init(void)
     REG32(BIOS_GETSINT) = (uint32_t)sys_getsint;
     REG32(BIOS_CHGSYSCK) = (uint32_t)sys_chgsysck;
     REG32(BIOS_SYSCK) = 0;
+    REG32(BIOS_TASSEM) = (uint32_t)sys_tassem;
+    REG32(BIOS_CLRSEM) = (uint32_t)sys_clrsem;
     REG32(BIOS_SETSCUIM) = (uint32_t)sys_setscuim;
     REG32(BIOS_CHGSCUIM) = (uint32_t)sys_chgscuim;
     sys_setscuim(SCU_MASK_ALL);
     REG32(SCU_IST) = 0;
 
-    for (unsigned i = 0; i < 0x20; i++) {
-        REG8(BIOS_SEMAPHORES + i) = 0;
+    for (unsigned i = 0; i < BIOS_SEMAPHORE_COUNT; i++) {
+        REG8(UNCACHED(BIOS_SEMAPHORES + i)) = 0;
     }
     log_line("services ready");
 }
