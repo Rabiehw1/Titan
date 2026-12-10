@@ -317,6 +317,7 @@ static uint32_t higher_priority_interrupt_replaces_pending(void)
 
 void start(void)
 {
+    RESULTS[37] = *(volatile uint32_t *)0x25A00404u;
     RESULTS[8] = *(volatile uint16_t *)0x25890008 & 0x0020;
 
     semaphore_test();
