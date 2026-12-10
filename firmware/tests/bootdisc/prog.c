@@ -86,13 +86,8 @@ static void smpc(uint8_t cmd)
     }
 }
 
-void start(void)
+static __attribute__((noinline)) void semaphore_test(void)
 {
-    uint32_t sp;
-    __asm__ volatile("mov r15, %0" : "=r"(sp));
-    RESULTS[5] = sp;
-    RESULTS[8] = *(volatile uint16_t *)0x25890008 & 0x0020;
-
     uint32_t (*acquire)(uint32_t) = (uint32_t (*)(uint32_t))BIOS_FN(0x06000330);
     void (*release)(uint32_t) = (void (*)(uint32_t))BIOS_FN(0x06000334);
     const uint32_t first = acquire(0xFF);
@@ -103,6 +98,16 @@ void start(void)
     release(0);
     release(0xFF);
     RESULTS[15] = (first << 12) | (second << 8) | (independent << 4) | after_release;
+}
+
+void start(void)
+{
+    uint32_t sp;
+    __asm__ volatile("mov r15, %0" : "=r"(sp));
+    RESULTS[5] = sp;
+    RESULTS[8] = *(volatile uint16_t *)0x25890008 & 0x0020;
+
+    semaphore_test();
 
 #ifndef TEST_CLOCK
 #define TEST_CLOCK 1
