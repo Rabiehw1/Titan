@@ -7,13 +7,9 @@
 #include <ymir/util/thread_name.hpp>
 
 // Async design notes:
-// - TOC and SaturnHeader (collectively "disc info") are protected by a mutex
-// - Worker thread keeps its own copy of the drive state as well as the TOC and SaturnHeader
-// - An atomic flag is set whenever media is changed, either by detecting a drive state change during the polling loop
-//   or through a notification
-// - Another atomic flag is set once the TOC and SaturnHeader finish updating
-// - PollDriveState() updates the drive state and copies over the TOC and SaturnHeader if changed.
-//   - If the media presence changed or the dedicated flag is set, the OnMediaChanged callback is invoked.
+// - The worker publishes the drive state, TOC, Saturn header and filesystem together under a mutex.
+// - An atomic flag marks a published update so the emulation thread can skip locking on an unchanged poll.
+// - PollDriveState() copies the published data before invoking OnMediaChanged, which reads the new disc metadata.
 // - PollDriveState() is invoked as part of the emulation loop. If the emulator is paused, any state changes will be
 //   held pending until emulation resumes
 // - The frontend may register a callback to receive immediate notifications on device state changes
@@ -110,27 +106,17 @@ void HostCDDevice::HintStop() {
 DriveState HostCDDevice::PollDriveStateImpl() {
     auto &ts = m_threadState;
 
-    if (ts.discInfoChanged.load(std::memory_order_acquire)) {
+    const bool discInfoChanged = ts.discInfoChanged.load(std::memory_order_acquire);
+    if (discInfoChanged) {
         std::unique_lock lock{ts.mtxDiscInfo};
-
         m_toc = ts.toc;
         m_header = ts.header;
         m_fs = ts.fs;
+        m_driveState = ts.targetDriveState;
         ts.discInfoChanged.store(false, std::memory_order_release);
     }
 
-    bool notifyMediaStateChange = false;
-    const DriveState newDriveState = ts.targetDriveState;
-    if (m_driveState != newDriveState) {
-        if (m_driveState == DriveState::MediaPresent || newDriveState == DriveState::MediaPresent) {
-            notifyMediaStateChange = true;
-        }
-        m_driveState = newDriveState;
-    }
-
-    bool expected = true;
-    notifyMediaStateChange |= ts.mediaStateChanged.compare_exchange_strong(expected, false);
-    if (notifyMediaStateChange) {
+    if (discInfoChanged) {
         m_sectorCache.Flush();
         m_cbOnMediaChanged();
     }
@@ -411,9 +397,8 @@ void HostCDDevice::InitializeWorkerDiscInfo() {
         devlog::info<grp::host>("Disc absent - filesystem cleared");
     }
     ts.indexFADs.clear();
-    ts.discInfoChanged.store(true, std::memory_order_release);
-    ts.mediaStateChanged.store(true, std::memory_order_release);
     ts.targetDriveState = ts.driveState;
+    ts.discInfoChanged.store(true, std::memory_order_release);
 }
 
 void HostCDDevice::ClearMainDiscInfo() {
@@ -433,9 +418,8 @@ void HostCDDevice::ClearWorkerDiscInfo() {
     ts.toc.Clear();
     ts.fs.Clear();
     ts.indexFADs.clear();
-    ts.discInfoChanged.store(true, std::memory_order_release);
-    ts.mediaStateChanged.store(true, std::memory_order_release);
     ts.targetDriveState = ts.driveState;
+    ts.discInfoChanged.store(true, std::memory_order_release);
 }
 
 void HostCDDevice::SetSeekResult(uint32 counter, uint32 frameAddress) {

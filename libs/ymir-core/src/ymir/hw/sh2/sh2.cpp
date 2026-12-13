@@ -716,9 +716,11 @@ T SH2::MemRead(uint32 address) {
             return m_bus.Read<T>(address & 0x7FFFFFF);
         }
     case 0b010: // associative purge
-        m_cache.AssociativePurge(address);
-        devlog::trace<grp::cache>(m_logPrefix, "[PC = {:08X}] {}-bit SH-2 associative purge read from {:08X}", PC,
-                                  sizeof(T) * 8, address);
+        if constexpr (!peek) {
+            m_cache.AssociativePurge(address);
+            devlog::trace<grp::cache>(m_logPrefix, "[PC = {:08X}] {}-bit SH-2 associative purge read from {:08X}", PC,
+                                      sizeof(T) * 8, address);
+        }
         return (address & 1) ? static_cast<T>(0x12231223) : static_cast<T>(0x23122312);
     case 0b011: // cache address array
     {

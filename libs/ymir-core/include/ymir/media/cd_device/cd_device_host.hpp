@@ -181,14 +181,11 @@ private:
         std::atomic_bool discInfoChanged = false;
 
         // driveState contains the latest state polled from the hardware, for internal use only.
-        // targetDriveState contants the state to be returned in the next PollDriveState() call.
-        // The separation allows enforcing the PollDriveState() contract that requires the TOC and header to be fully
-        // updated when the function returns DriveState::MediaPresent. This is done by only updating targetDriveState
-        // once the operation fully completes.
+        // targetDriveState is published with the disc metadata under mtxDiscInfo.
+        // PollDriveState() consumes both together before reporting DriveState::MediaPresent.
 
         DriveState driveState = DriveState::Unknown;
         DriveState targetDriveState = DriveState::Unknown;
-        std::atomic_bool mediaStateChanged = false;
 
         std::atomic_uint32_t seekCounter = 0; // last seek request counter executed
         std::atomic_uint32_t seekFAD = 0;     // last seek target FAD
