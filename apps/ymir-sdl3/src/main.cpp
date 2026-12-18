@@ -1,4 +1,5 @@
 #include "app/app.hpp"
+#include "power-on.h"
 #include "app/session.hpp"
 
 #include <util/os_exception_handler.hpp>
@@ -18,6 +19,7 @@
 #include <vector>
 
 int main(int argc, char **argv) {
+    power_on_args(&argc, argv);
 #if defined(_WIN32)
     // NOTE: Setting the main thread name on Linux and macOS replaces the process name displayed on tools like `top`.
     util::SetCurrentThreadName("Main thread");

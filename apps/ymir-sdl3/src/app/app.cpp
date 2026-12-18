@@ -76,6 +76,7 @@
 // emulator thread. Video and audio callbacks use minimal synchronization.
 
 #include "app.hpp"
+#include "../power-on.h"
 #include "session.hpp"
 
 #include <ymir/ymir.hpp>
@@ -938,6 +939,8 @@ void App::RunEmulator() {
     }
     const gfx::GUITextureHandle dispTexture = dispTextureResult.Value();
 
+    bool openingPicture = false;
+    std::vector<uint32> openingPixels;
     auto renderDispTexture = [&](double targetWidth, double targetHeight) {
         auto &videoSettings = settings.video;
         const bool forceAspectRatio = videoSettings.forceAspectRatio;
@@ -1396,6 +1399,19 @@ void App::RunEmulator() {
     screen.nextFrameTarget = clk::now();
     double avgFrameDelay = 0.0;
 
+    std::optional<gfx::GUITextureHandle> introTexture;
+    unsigned introSerial = 0;
+    bool introPaused = false;
+    ScopeGuard sgIntro{[&] { power_on_cancel(); }};
+    if (power_on_active()) {
+        auto result = m_graphicsService.CreateTexture({
+            .width = 1280, .height = 720, .format = gfx::PixelFormat::R8G8B8A8_UNORM,
+            .access = gfx::TextureAccess::Streaming, .filterMode = gfx::TextureFilterMode::Linear,
+            .name = "Power On",
+        });
+        if (result) introTexture = result.Value();
+        else power_on_cancel();
+    }
     bool gameplayMenuOpen = false;
     bool waitForPadRelease = false;
     bool settingsHadGamepad = false;
@@ -1599,6 +1615,10 @@ void App::RunEmulator() {
         // Process SDL events
         SDL_Event evt{};
         while (SDL_PollEvent(&evt)) {
+            if (power_on_active() &&
+                (evt.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || evt.type == SDL_EVENT_GAMEPAD_BUTTON_UP ||
+                 evt.type == SDL_EVENT_GAMEPAD_AXIS_MOTION || evt.type == SDL_EVENT_KEY_DOWN ||
+                 evt.type == SDL_EVENT_KEY_UP)) continue;
             // Claim the menu inputs before either ImGui or the Saturn sees them.
             if (evt.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
                 evt.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE &&
@@ -2198,6 +2218,48 @@ void App::RunEmulator() {
             }
         }
 
+        if (introTexture) {
+            auto &sound = m_context.audioSystem;
+            if (!power_on_tick(sound.IsMute() ? 0 : int(sound.GetGain() * 100))) {
+                m_graphicsService.DestroyTexture(*introTexture);
+                introTexture.reset();
+                std::vector<uint32>().swap(openingPixels);
+                if (introPaused) m_context.EnqueueEvent(events::emu::SetPaused(false));
+                waitForPadRelease = true;
+                inputContext.ResetAllInputs();
+            } else {
+                if (introSerial != power_on_serial()) {
+                    const gfx::IRect area{.x = 0, .y = 0, .w = 1280, .h = 720};
+                    m_graphicsService.UpdateTexture(*introTexture, &area, [](void *data, size_t pitch) {
+                        for (size_t y = 0; y < 720; ++y)
+                            memcpy(static_cast<unsigned char *>(data) + y * pitch, power_on_pixels() + y * 5120, 5120);
+                    });
+                    introSerial = power_on_serial();
+                }
+                if (!openingPicture && screen.width && screen.height && vdp.GetRenderer().IsHardwareRenderer()) {
+                    constexpr size_t stride = vdp::kMaxResH * gfx::kDisplayTextureMaxScale;
+                    openingPixels.resize(stride * vdp::kMaxResV * gfx::kDisplayTextureMaxScale);
+                    auto read = m_graphicsService.GetGraphicsContext().DownloadDisplayOutputTexture(
+                        openingPixels.data(), openingPixels.size() * sizeof(uint32));
+                    if (read) {
+                        size_t count = std::min<size_t>(openingPixels.size(), read.Value() / sizeof(uint32));
+                        for (size_t row = 0; row < screen.height * screen.hwScale && row * stride < count; ++row) {
+                            const auto *line = openingPixels.data() + row * stride;
+                            const size_t width = std::min<size_t>(screen.width * screen.hwScale, count - row * stride);
+                            if (std::any_of(line, line + width, [](uint32 p) { return (p & 0xfcfcfc) != 0; })) {
+                                openingPicture = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (openingPicture && !introPaused && !m_context.paused) {
+                    m_context.EnqueueEvent(events::emu::SetPaused(true));
+                    introPaused = true;
+                }
+            }
+        }
+
         // Update display
         if (screen.videoSync && screen.expectFrame && !m_context.paused) {
             screen.frameReadyEvent.Wait();
@@ -2209,6 +2271,11 @@ void App::RunEmulator() {
                 std::unique_lock lock{screen.mtxFramebuffer};
                 screen.updated = false;
                 screen.currBackFramebuffer ^= 1u;
+                if (introTexture && !openingPicture) {
+                    const auto &fb = screen.framebuffers[screen.currBackFramebuffer ^ 1u];
+                    openingPicture = std::any_of(fb.begin(), fb.begin() + std::min<size_t>(fb.size(), screen.width * screen.height),
+                                                 [](uint32 p) { return (p & 0xfcfcfc) != 0; });
+                }
             }
             const gfx::IRect area{.x = 0, .y = 0, .w = screen.width, .h = screen.height};
             m_graphicsService.UpdateTexture(
@@ -3049,6 +3116,17 @@ void App::RunEmulator() {
 
         screen.resolutionChanged = false;
 
+        if (introTexture) {
+            auto *draw = ImGui::GetForegroundDrawList();
+            draw->AddRectFilled({0, 0}, io.DisplaySize, IM_COL32_BLACK);
+            if (introSerial) {
+                const float scale = std::min(io.DisplaySize.x / 1280.f, io.DisplaySize.y / 720.f);
+                const float x = (io.DisplaySize.x - 1280 * scale) * .5f;
+                const float y = (io.DisplaySize.y - 720 * scale) * .5f;
+                draw->AddImage(m_graphicsService.GetImGuiTextureID(*introTexture), {x, y},
+                               {io.DisplaySize.x - x, io.DisplaySize.y - y});
+            }
+        }
         // Render ImGui widgets
         m_graphicsService.ImGuiRenderFrame();
 

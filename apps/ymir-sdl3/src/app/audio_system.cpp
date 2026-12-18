@@ -1,4 +1,5 @@
 #include "audio_system.hpp"
+#include "../power-on.h"
 
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_log.h>
@@ -74,6 +75,7 @@ bool AudioSystem::GetAudioStreamFormat(int *sampleRate, SDL_AudioFormat *format,
 }
 
 void AudioSystem::ReceiveSample(sint16 left, sint16 right) {
+    if (power_on_active()) left = right = 0;
     if (m_collectReversed) {
         m_reverseChunk.push_back({left, right});
         return;

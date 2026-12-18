@@ -299,6 +299,8 @@ jobs:
         Copy-Item -Path "$($crt.FullName)\*.dll" -Destination "$pkg\"
 
         # titan.exe sits at the top of the zip, where Arcadia looks for it.
+        New-Item -Type Directory -Force -Path "$pkg/data" | Out-Null
+        Set-Content -LiteralPath "$pkg/data/arcadia-startup-v1" -Value "1"
         Push-Location $pkg
         7z a "..\titan-$env:VERSION-$env:ASSET.zip" .
         Pop-Location

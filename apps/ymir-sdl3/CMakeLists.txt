@@ -423,6 +423,11 @@ add_executable(ymir-sdl3
     src/util/std_lib.hpp
 )
 add_executable(ymir::ymir-sdl3 ALIAS ymir-sdl3)
+if(WIN32)
+    target_sources(ymir-sdl3 PRIVATE src/power-on.cpp)
+    target_compile_definitions(ymir-sdl3 PRIVATE POWER_ON_SDL3)
+    target_link_libraries(ymir-sdl3 PRIVATE mfuuid ole32 uuid)
+endif()
 
 ## Add platform-specific graphics context implementations
 if (WIN32)
