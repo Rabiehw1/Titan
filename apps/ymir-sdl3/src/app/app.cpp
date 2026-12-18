@@ -1,3 +1,4 @@
+// Titan contributors modified this file on 2026-12-18 for Titan identity and distribution.
 // Ymir SDL3 frontend
 //
 // Foreword
@@ -348,7 +349,7 @@ int App::Run(const CommandLineOptions &options) {
 
     // Profile priority:
     // 1. -p option: force custom profile
-    // 2. -u option: force user profile, e.g. ${HOME}/.local/share/StrikerX3/Ymir on Unix
+    // 2. -u option: force user profile, e.g. ${HOME}/.local/share/titan/titan on Unix
     // 3. portable profile from current dir, if it contains the settings file
     // 4. portable profile from executable dir, if it contains the settings file
     // 5. user profile, if it contains the settings file
@@ -547,17 +548,16 @@ void App::RunEmulator() {
 
     auto &settings = m_settings;
 
+#if Ymir_ENABLE_UPDATE_CHECKS
     {
         const auto updatesPath = m_context.profile.GetPath(ProfilePath::PersistentState) / "updates";
 
-#if Ymir_ENABLE_UPDATE_CHECKS
         // Check if user has opted in or out of automatic updates
         const auto onboardedPath = updatesPath / ".onboarded";
         const bool onboarded = std::filesystem::is_regular_file(onboardedPath);
         if (!onboarded) {
             m_windowManagerService.UpdateOnboardingWindow().Open = true;
         }
-#endif
 
         // Start update checker thread and fire update check immediately if configured to do so
         if (Ymir_ENABLE_UPDATE_CHECKS && settings.general.checkForUpdates) {
@@ -568,15 +568,12 @@ void App::RunEmulator() {
                     m_context.updateChecker.Check(ReleaseChannel::Stable, updatesPath, UpdateCheckMode::Offline)) {
                 m_context.updates.latestStable = result.updateInfo;
             }
-            if (auto result =
-                    m_context.updateChecker.Check(ReleaseChannel::Nightly, updatesPath, UpdateCheckMode::Offline)) {
-                m_context.updates.latestNightly = result.updateInfo;
-            }
         }
     }
 
     m_updateCheckerService.Start(m_context, m_settings, [&] { m_windowManagerService.UpdateWindow().Open = true; });
     ScopeGuard sgStopUpdateCheckerThread{[&] { m_updateCheckerService.Stop(); }};
+#endif
 
     ScopeGuard sgStopDiscordRPC{[&] { m_discordRPCService.Stop(); }};
 
@@ -1010,7 +1007,7 @@ void App::RunEmulator() {
     stbi_uc *ymirLogoImgData;
     {
         // Read PNG from embedded filesystem
-        cmrc::file ymirLogoFile = embedfs.open("images/ymir.png");
+        cmrc::file ymirLogoFile = embedfs.open("images/titan.png");
         int imgW, imgH, chans;
         ymirLogoImgData =
             stbi_load_from_memory((const stbi_uc *)ymirLogoFile.begin(), ymirLogoFile.size(), &imgW, &imgH, &chans, 4);

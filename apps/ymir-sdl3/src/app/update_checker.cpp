@@ -1,3 +1,4 @@
+// Titan contributors modified this file on 2026-12-18 for Titan identity and distribution.
 #include "update_checker.hpp"
 
 #include <app/profile.hpp>
@@ -14,9 +15,6 @@
 #include <regex>
 
 namespace app {
-
-static const std::regex g_buildPropertyPattern{"<!--\\s*@@\\s*([A-Za-z0-9-]+)\\s*\\[([^\\]]*)\\]\\s*@@\\s*-->",
-                                               std::regex_constants::ECMAScript};
 
 struct UpdateInfoJSON {
     std::string version;
@@ -49,7 +47,7 @@ UpdateChecker::UpdateChecker() {
     m_headerList = curl_slist_append(m_headerList, "X-GitHub-Api-Version: 2022-11-28");
     curl_easy_setopt(m_curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(m_curl, CURLOPT_CA_CACHE_TIMEOUT, 604800L);
-    curl_easy_setopt(m_curl, CURLOPT_USERAGENT, "ymir-libcurl-agent/" Ymir_VERSION);
+    curl_easy_setopt(m_curl, CURLOPT_USERAGENT, "Titan/" Titan_VERSION);
     curl_easy_setopt(m_curl, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
     curl_easy_setopt(
         m_curl, CURLOPT_WRITEFUNCTION, +[](char *data, size_t size, size_t nmemb, void *clientp) -> size_t {
@@ -67,17 +65,17 @@ UpdateChecker::~UpdateChecker() {
 }
 
 UpdateResult UpdateChecker::Check(ReleaseChannel channel, std::filesystem::path cacheRoot, UpdateCheckMode mode) {
+    if (!Ymir_ENABLE_UPDATE_CHECKS) {
+        return UpdateResult::Failed("Arcadia manages Titan updates");
+    }
     const char *url;
     std::filesystem::path updateFileName;
     switch (channel) {
     case ReleaseChannel::Stable:
-        url = "https://api.github.com/repos/ymir-emu/Ymir/releases/latest";
-        updateFileName = "stable.json";
+        url = "https://api.github.com/repos/Rabiehw1/Titan/releases/latest";
+        updateFileName = "titan-stable.json";
         break;
-    case ReleaseChannel::Nightly:
-        url = "https://api.github.com/repos/ymir-emu/Ymir/releases/tags/latest-nightly";
-        updateFileName = "nightly.json";
-        break;
+    case ReleaseChannel::Nightly: return UpdateResult::Failed("Titan has no nightly release channel");
     default: return UpdateResult::Failed("Invalid release channel");
     }
 
@@ -153,76 +151,20 @@ UpdateResult UpdateChecker::Check(ReleaseChannel channel, std::filesystem::path 
             if (!semver::parse(value, info.version)) {
                 return UpdateResult::Failed(fmt::format("Could not parse {} as semantic version", value));
             }
-        } else { // channel == ReleaseChannel::Nightly
-            if (!res["body"].is_string()) {
-                return UpdateResult::Failed(
-                    "Could not retrieve latest nightly version information: \"body\" not found in response");
-            }
-            auto body = res["body"].get<std::string>();
-            auto start = body.cbegin();
-            auto end = body.cend();
-
-            std::smatch match;
-            while (std::regex_search(start, end, match, g_buildPropertyPattern)) {
-                auto key = match[1].str();
-                auto value = match[2].str();
-                std::transform(key.begin(), key.end(), key.begin(), tolower);
-                if (key == "version-string") {
-                    if (value.starts_with("v")) {
-                        value = value.substr(1);
-                    }
-
-                    if (!semver::parse(value, info.version)) {
-                        return UpdateResult::Failed(fmt::format("Could not parse {} as semantic version", value));
-                    }
-                } else if (key == "build-timestamp") {
-                    if (auto updateTimestamp = util::parse8601(value)) {
-                        info.timestamp = *updateTimestamp;
-                    } else {
-                        return UpdateResult::Failed(fmt::format("Could not parse {} as build timestamp", value));
-                    }
-                }
-                start = match.suffix().first;
-            }
         }
-
-        // Find matching download
-        std::string assetPrefix = "";
-#if defined(_WIN32)
-    #if defined(_M_X64) || defined(__x86_64__)
-        #if Ymir_AVX2
-        assetPrefix = "ymir-windows-x86_64-AVX2-";
-        #else
-        assetPrefix = "ymir-windows-x86_64-SSE2-";
-        #endif
-    #elif defined(_M_ARM64) || defined(__aarch64__)
-        assetPrefix = "ymir-windows-ARM64-";
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+    #if Ymir_AVX2
+        const std::string assetName = "titan-windows-x86_64-avx2.zip";
+    #else
+        const std::string assetName = "titan-windows-x86_64.zip";
     #endif
-#elif defined(__linux__)
-    #if defined(_M_X64) || defined(__x86_64__)
-        #if Ymir_AVX2
-        assetPrefix = "ymir-linux-x86_64-AVX2-";
-        #else
-        assetPrefix = "ymir-linux-x86_64-SSE2-";
-        #endif
-    #elif defined(_M_ARM64) || defined(__aarch64__)
-        assetPrefix = "ymir-linux-AArch64-NEON-";
-    #endif
-#elif defined(__APPLE__)
-    #if defined(_M_X64) || defined(__x86_64__)
-        assetPrefix = "ymir-macos-x64-";
-    #elif defined(_M_ARM64) || defined(__aarch64__)
-        assetPrefix = "ymir-macos-arm64-";
-    #endif
-#endif
-
         for (auto &asset : res["assets"]) {
-            auto name = asset["name"].get<std::string>();
-            if (name.starts_with(assetPrefix)) {
+            if (asset["name"] == assetName) {
                 info.downloadURL = asset["browser_download_url"].get<std::string>();
                 break;
             }
         }
+#endif
         info.releaseNotesURL = res["html_url"];
 
         // Write update info to cache

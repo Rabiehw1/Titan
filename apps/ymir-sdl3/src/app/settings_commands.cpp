@@ -1,3 +1,4 @@
+// Titan contributors modified this file on 2026-12-18 for Titan release checks.
 #include "app.hpp"
 
 #include "actions.hpp"
@@ -442,9 +443,11 @@ void App::DrawSettingsCommands(ui::SettingsCategory category, ui::SettingsComman
         if (menu.Item("Open welcome window")) {
             m_windowManagerService.OpenWelcomeModal(false);
         }
+#if Ymir_ENABLE_UPDATE_CHECKS
         if (menu.Item("Check for updates")) {
             m_updateCheckerService.CheckForUpdates(true);
         }
+#endif
         window("Show message history", m_windowManagerService.MessageHistoryWindow(),
                shortcut(actions::general::ShowMessageHistory).c_str());
         window("About Titan", m_windowManagerService.AboutWindow());

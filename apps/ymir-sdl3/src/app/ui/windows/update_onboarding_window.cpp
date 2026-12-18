@@ -1,3 +1,4 @@
+// Titan contributors modified this file on 2026-12-18 for Titan release checks.
 #include "update_onboarding_window.hpp"
 
 #include <app/settings.hpp>
@@ -40,11 +41,6 @@ void UpdateOnboardingWindow::DrawContents() {
     widgets::ExplanationTooltip(
         "Titan will check for updates whenever it is launched, and notify you if a new version is available.\n"
         "Upon accepting, Titan will immediately check for updates if this option is enabled.");
-    ImGui::Checkbox("Update to nightly builds", &m_includeNightlyBuilds);
-    widgets::ExplanationTooltip(
-        "Whenever Titan checks for updates, it will also consider nightly builds.\n"
-        "Nightly builds include the latest features and bug fixes, but are work-in-progress and may contain bugs");
-
     ImGui::NewLine();
     ImGui::TextUnformatted("Choose Accept to apply these settings or Decide later to close this window now.\n"
                            "If you choose to decide later, this popup will appear again on next startup.");
@@ -60,7 +56,6 @@ void UpdateOnboardingWindow::DrawContents() {
 
         auto &settings = m_context.serviceLocator.GetRequired<Settings>();
         settings.general.checkForUpdates = m_checkForUpdates;
-        settings.general.includeNightlyBuilds = m_includeNightlyBuilds;
         if (m_checkForUpdates) {
             m_context.EnqueueEvent(events::gui::CheckForUpdates());
         }

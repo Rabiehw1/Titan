@@ -1,3 +1,4 @@
+// Titan contributors modified this file on 2026-12-18 for Titan release checks.
 #include "general_settings_view.hpp"
 
 #include <app/events/emu_event_factory.hpp>
@@ -140,9 +141,6 @@ void GeneralSettingsView::Display() {
 
 #if Ymir_ENABLE_UPDATE_CHECKS
     MakeDirty(ImGui::Checkbox("Check for updates on startup", &settings.checkForUpdates));
-#endif
-    MakeDirty(ImGui::Checkbox("Update to nightly builds", &settings.includeNightlyBuilds));
-    widgets::ExplanationTooltip("When enabled, Titan will also notify you when new nightly builds are available.");
     if (ImGui::Button("Check now")) {
         m_context.EnqueueEvent(events::gui::CheckForUpdates());
     }
@@ -184,7 +182,6 @@ void GeneralSettingsView::Display() {
             ImGui::PopID();
         };
         version("Stable", m_context.updates.latestStable);
-        version("Nightly", m_context.updates.latestNightly);
 
         ImGui::EndTable();
     }
@@ -198,6 +195,10 @@ void GeneralSettingsView::Display() {
             ImGui::TextUnformatted("You are already using the latest version.");
         }
     }
+#else
+    ImGui::TextUnformatted("Arcadia manages Titan updates.");
+    ImGui::TextLinkOpenURL("Titan releases", "https://github.com/Rabiehw1/Titan/releases");
+#endif
 
     // -----------------------------------------------------------------------------------------------------------------
 

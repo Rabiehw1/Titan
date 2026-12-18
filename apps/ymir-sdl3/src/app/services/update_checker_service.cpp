@@ -1,3 +1,4 @@
+// Titan contributors modified this file on 2026-12-18 for Titan identity and distribution.
 #include "update_checker_service.hpp"
 
 #include <app/settings.hpp>
@@ -48,9 +49,9 @@ void UpdateCheckerService::ThreadLoop(SharedContext &context, Settings &settings
 
     // TODO: would be nice if this could be constexpr
     static const auto currVersion = [] {
-        // static_assert(semver::valid(Ymir_VERSION), "Ymir_VERSION is not a valid semver string");
+        // static_assert(semver::valid(Titan_VERSION), "Titan_VERSION is not a valid semver string");
         semver::version version;
-        void(semver::parse(Ymir_VERSION, version));
+        void(semver::parse(Titan_VERSION, version));
         return version;
     }();
 
@@ -84,16 +85,6 @@ void UpdateCheckerService::ThreadLoop(SharedContext &context, Settings &settings
                 fmt::format("Failed to check for stable channel updates: {}", stableResult.errorMessage));
         }
 
-        auto nightlyResult = context.updateChecker.Check(ReleaseChannel::Nightly, updaterCachePath, mode);
-        if (nightlyResult) {
-            std::unique_lock lock{context.locks.updates};
-            context.updates.latestNightly = nightlyResult.updateInfo;
-            devlog::info<grp::updater>("Nightly channel version: {}", nightlyResult.updateInfo.version.to_string());
-        } else {
-            context.DisplayMessage(
-                fmt::format("Failed to check for nightly channel updates: {}", nightlyResult.errorMessage));
-        }
-
         // TODO: allow user to skip/ignore certain updates
         // - this needs to be persisted
 
@@ -115,48 +106,6 @@ void UpdateCheckerService::ThreadLoop(SharedContext &context, Settings &settings
             if (isUpdateAvailable) {
                 std::unique_lock lock{context.locks.targetUpdate};
                 context.targetUpdate = {.info = stableResult.updateInfo, .channel = ReleaseChannel::Stable};
-            }
-        }
-
-        // Check nightly update if requested
-        if (settings.general.includeNightlyBuilds && nightlyResult) {
-            std::unique_lock lock{context.locks.targetUpdate};
-            const bool isUpdateAvailable = [&] {
-                // If both stable and nightly are the same version, the stable version is more up-to-date.
-                // In theory there shouldn't be any nightly builds of a certain version after it is released.
-                if (context.targetUpdate && nightlyResult.updateInfo.version > context.targetUpdate->info.version) {
-                    // If the stable version is newer than the current version, this nightly will be even newer.
-                    // We don't need to check against the current version again due to transitivity of the > operator.
-                    return true;
-                }
-
-                // Stable release couldn't be retrieved or isn't newer than the current version.
-                // Check if nightly is an update.
-                if (!context.targetUpdate) {
-                    if (semver::detail::compare_parsed(nightlyResult.updateInfo.version, currVersion) > 0) {
-                        return true;
-                    }
-
-                    if constexpr (ymir::version::is_nightly_build) {
-                        // Current version is a nightly build
-                        if (semver::detail::compare_parsed(nightlyResult.updateInfo.version, currVersion) < 0) {
-                            return false;
-                        }
-
-                        // Nightly versions match; compare build timestamps
-#ifdef Ymir_BUILD_TIMESTAMP
-                        if (auto buildTimestamp = util::parse8601(Ymir_BUILD_TIMESTAMP)) {
-                            return nightlyResult.updateInfo.timestamp > *buildTimestamp;
-                        }
-#endif
-                    }
-                }
-
-                return false;
-            }();
-
-            if (isUpdateAvailable) {
-                context.targetUpdate = {.info = nightlyResult.updateInfo, .channel = ReleaseChannel::Nightly};
             }
         }
 

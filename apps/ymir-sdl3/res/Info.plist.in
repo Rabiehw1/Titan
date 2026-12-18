@@ -2,25 +2,25 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <!-- Basic metadata -->
+    <!-- Titan contributors modified this file on 2026-12-18 for Titan identity and distribution. -->
     <key>CFBundleDisplayName</key>
-    <string>Ymir</string>
+    <string>Titan</string>
     <key>CFBundleName</key>
-    <string>Ymir</string>
+    <string>Titan</string>
     <key>CFBundleIdentifier</key>
-    <string>io.github.strikerx3.ymir</string>
+    <string>io.github.rabiehw1.titan</string>
     <key>CFBundleExecutable</key>
-    <string>ymir-sdl3</string>
+    <string>titan</string>
     <key>CFBundleIconFile</key>
-    <string>ymir.icns</string>
+    <string>titan.icns</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
 
     <!-- Version info (substituted by CMake) -->
     <key>CFBundleShortVersionString</key>
-    <string>@Ymir_VERSION@</string>
+    <string>@Titan_VERSION@</string>
     <key>CFBundleVersion</key>
-    <string>@Ymir_VERSION@</string>
+    <string>@Titan_VERSION@</string>
 
     <!-- macOS compatibility -->
     <key>LSMinimumSystemVersion</key>

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Titan</title>
+  <defs>
+    <linearGradient id="space" x2=".4" y2="1"><stop stop-color="#182452"/><stop offset="1" stop-color="#080d21"/></linearGradient>
+    <linearGradient id="moon" x2=".25" y2="1"><stop stop-color="#ffdf83"/><stop offset=".53" stop-color="#ff8b40"/><stop offset="1" stop-color="#ec4050"/></linearGradient>
+  </defs>
+  <rect x="14" y="14" width="484" height="484" rx="116" fill="url(#space)"/>
+  <g transform="rotate(-24 256 256)">
+    <ellipse cx="256" cy="256" rx="228" ry="57" fill="none" stroke="#74ddd9" stroke-width="17"/>
+    <circle cx="256" cy="256" r="172" fill="url(#moon)"/>
+    <path d="M28 256a228 57 0 0 0 456 0" fill="none" stroke="#111933" stroke-width="34"/>
+    <path d="M28 256a228 57 0 0 0 456 0" fill="none" stroke="#9df8ee" stroke-width="17"/>
+  </g>
+  <path d="M145 155H367L355 209H285V366L227 391V209H145Z" fill="#fffaf0" stroke="#111933" stroke-width="20" paint-order="stroke"/>
+</svg>

@@ -1,3 +1,4 @@
+// Titan contributors modified this file on 2026-12-18 for Titan identity and distribution.
 #include "update_window.hpp"
 
 #include <ymir/version.hpp>
@@ -28,7 +29,7 @@ void UpdateWindow::PrepareWindow() {
 
 void UpdateWindow::DrawContents() {
     ImGui::TextUnformatted("A new version of Titan is available.");
-    ImGui::TextUnformatted("Current version: " Ymir_VERSION);
+    ImGui::TextUnformatted("Current version: " Titan_VERSION);
     ImGui::TextUnformatted("New version: ");
     ImGui::SameLine(0, 0);
     {

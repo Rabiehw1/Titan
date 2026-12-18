@@ -1,3 +1,4 @@
+// Titan contributors modified this file on 2026-12-18 for Titan release checks.
 #pragma once
 
 #include <app/ui/window_base.hpp>
@@ -14,7 +15,6 @@ protected:
 
 private:
     bool m_checkForUpdates = false;
-    bool m_includeNightlyBuilds = false;
 };
 
 } // namespace app::ui

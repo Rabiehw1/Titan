@@ -1,3 +1,4 @@
+# Titan contributors modified this file on 2026-12-18 for Titan identity and distribution.
 name: Titan branch build
 
 # Builds pushes to branches other than main (work in progress) without
@@ -265,6 +266,7 @@ jobs:
         Copy-Item -Path ".\LICENSE"                                           -Destination "$pkg\LICENSE.txt"
         Copy-Item -Path ".\gcdb\gamecontrollerdb.txt"                         -Destination "$pkg\gamecontrollerdb.txt"
         Copy-Item -Path ".\README.md"                                         -Destination "$pkg\README.md"
+        Copy-Item -Path ".\CREDITS.md"                                         -Destination "$pkg\CREDITS.md"
         Copy-Item -Path ".\build\apps\ymir-sdl3\titan.exe"                    -Destination "$pkg\titan.exe"
         Copy-Item -Path ".\build\tools\rcompare\titan-rcompare.exe"           -Destination "$pkg\titan-rcompare.exe"
 

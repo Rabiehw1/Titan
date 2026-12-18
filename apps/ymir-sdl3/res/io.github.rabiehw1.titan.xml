@@ -1,0 +1,36 @@
+<!-- Titan contributors modified this file on 2026-12-18 for Titan identity and distribution. -->
+<component type="desktop-application">
+  <id>io.github.rabiehw1.titan</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0</project_license>
+  <name>Titan</name>
+  <summary>Sega Saturn Emulator</summary>
+  <description>
+    <p>Titan is a work-in-progress Sega Saturn emulator. Titan includes the following features:</p>
+    <ul>
+      <li>Load games from MAME CHD, BIN+CUE, IMG+CCD, MDF+MDS or ISO files</li>
+      <li>Automatic IPL (BIOS) ROM detection</li>
+      <li>Automatic region switching</li>
+      <li>Up to two players with a variety of controllers on both ports</li>
+      <li>Fully customizable keybindings</li>
+      <li>Backup RAM, DRAM and ROM cartridges (more to come)</li>
+      <li>Integrated backup memory manager to import and export saves, and transfer between internal and cartridge RAM</li>
+      <li>Forwards-compatible save states</li>
+      <li>Rewinding (up to one minute at 60 fps), turbo speed, frame step (forwards and backwards)</li>
+      <li>Full screen mode with VRR support and low input lag</li>
+      <li>Graphics enhancements such as optional deinterlaced/progressive rendering of high resolution modes and transparent mesh polygon rendering</li>
+      <li>Optional low level CD block emulation</li>
+      <li>A work-in-progress feature-rich debugger</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.rabiehw1.titan.desktop</launchable>
+  <url type="homepage">https://github.com/Rabiehw1/Titan</url>
+  <url type="bugtracker">https://github.com/Rabiehw1/Titan/issues</url>
+  <developer id="io.github.rabiehw1"><name>Titan contributors</name></developer>
+  <provides><binary>titan</binary></provides>
+  <categories>
+    <category>Game</category>
+    <category>Emulator</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+</component>

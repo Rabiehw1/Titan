@@ -1,3 +1,4 @@
+// Titan contributors modified this file on 2026-12-18 for Titan identity and distribution.
 #include "disc_service.hpp"
 #include "rom_service.hpp"
 
@@ -100,8 +101,8 @@ bool DiscService::LoadDiscImage(std::filesystem::path path, bool showErrorModal)
                                        R"(https://github.com/tchx84/Flatseal/blob/master/DOCUMENTATION.md#filesystem)");
                 ImGui::Bullet();
                 ImGui::TextLinkOpenURL(
-                    "How to configure Ymir using Flatseal",
-                    R"(https://github.com/ymir-emu/Ymir/blob/main/TROUBLESHOOTING.md#game-discs-dont-load-with-the-flatpak-release)");
+                    "How to configure Titan using Flatseal",
+                    R"(https://github.com/Rabiehw1/Titan/blob/main/TROUBLESHOOTING.md#game-discs-dont-load-with-the-flatpak-release)");
             }
 #endif
             ImGui::Separator();

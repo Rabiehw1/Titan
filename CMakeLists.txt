@@ -1,3 +1,4 @@
+# Titan contributors modified this file on 2026-12-18 for Titan identity and distribution.
 cmake_minimum_required(VERSION 3.28)
 project(Ymir VERSION 0.4.2)
 
@@ -36,7 +37,7 @@ option(Ymir_ENABLE_IPO "Enable IPO / LTO for Ymir" ON)
 option(Ymir_ENABLE_DEVLOG "Enable development logs" ${Ymir_DEV_BUILD})
 option(Ymir_ENABLE_DEV_ASSERTIONS "Enable development-time assertions" OFF)
 option(Ymir_ENABLE_IMGUI_DEMO "Enable ImGui demo window" ON)
-option(Ymir_ENABLE_UPDATE_CHECKS "Enable update checks" ON)
+option(Ymir_ENABLE_UPDATE_CHECKS "Enable optional Titan release checks" OFF)
 cmake_dependent_option(Ymir_LIBRARY_ONLY "Compile ymir-core only" OFF is_top_level ON)
 
 ## Version and build info

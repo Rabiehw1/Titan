@@ -1,3 +1,4 @@
+// Titan contributors modified this file on 2026-12-18 for Titan identity and distribution.
 #include "about_window.hpp"
 
 #include <ymir/version.hpp>
@@ -352,14 +353,7 @@ void AboutWindow::DrawAboutTab() {
     ImGui::TextLinkOpenURL("https://github.com/ymir-emu/Ymir");
 
     ImGui::NewLine();
-    ImGui::TextUnformatted("Join the official ");
-    ImGui::SameLine(0, 0);
-    ImGui::TextLinkOpenURL("Discord server", "https://discord.gg/NN3A7n5dzn");
-
-    ImGui::TextUnformatted("Consider supporting my work on ");
-    ImGui::SameLine(0, 0);
-    ImGui::TextLinkOpenURL("Patreon", "https://www.patreon.com/StrikerX3");
-
+    ImGui::TextLinkOpenURL("Report a Titan issue", "https://github.com/Rabiehw1/Titan/issues");
     ImGui::PopTextWrapPos();
 }
 
@@ -644,13 +638,13 @@ void AboutWindow::DrawAcknowledgementsTab() {
 
     ImGui::TextUnformatted("To the ");
     ImGui::SameLine(0, 0);
-    ImGui::TextLinkOpenURL("project contributors", "https://github.com/ymir-emu/Ymir/graphs/contributors");
+    ImGui::TextLinkOpenURL("Titan contributors", "https://github.com/Rabiehw1/Titan/graphs/contributors");
     ImGui::SameLine(0, 0);
     ImGui::TextUnformatted(" and users ");
     ImGui::SameLine(0, 0);
-    ImGui::TextLinkOpenURL("reporting issues and feature requests", "https://github.com/ymir-emu/Ymir/issues");
+    ImGui::TextLinkOpenURL("reporting issues and feature requests", "https://github.com/Rabiehw1/Titan/issues");
     ImGui::SameLine(0, 0);
-    ImGui::TextUnformatted(", including:");
+    ImGui::TextUnformatted(". Thanks also to these Ymir contributors:");
     ImGui::Indent();
     ImGui::TextUnformatted(contribs.c_str());
     ImGui::Unindent();
@@ -670,7 +664,7 @@ void AboutWindow::DrawAcknowledgementsTab() {
 
     ImGui::TextUnformatted("To the current and former ");
     ImGui::SameLine(0, 0);
-    ImGui::TextLinkOpenURL("Patreon supporters", "https://www.patreon.com/StrikerX3");
+    ImGui::TextLinkOpenURL("Ymir Patreon supporters", "https://www.patreon.com/StrikerX3");
     ImGui::SameLine(0, 0);
     ImGui::TextUnformatted(":");
     ImGui::Indent();

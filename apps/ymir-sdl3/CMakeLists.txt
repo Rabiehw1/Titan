@@ -1,3 +1,4 @@
+# Titan contributors modified this file on 2026-12-18 for Titan identity and distribution.
 ## Create the executable target
 add_executable(ymir-sdl3
     src/main.cpp
@@ -527,16 +528,16 @@ if(APPLE)
     # Set Apple-specific bundle properties
     set_target_properties(ymir-sdl3 PROPERTIES
                           MACOSX_BUNDLE TRUE
-                          MACOSX_BUNDLE_BUNDLE_NAME "Ymir"
-                          MACOSX_BUNDLE_BUNDLE_VERSION "${Ymir_VERSION}"
-                          MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.strikerx3.ymir"
-                          MACOSX_BUNDLE_ICON_FILE "ymir.icns"
+                          MACOSX_BUNDLE_BUNDLE_NAME "Titan"
+                          MACOSX_BUNDLE_BUNDLE_VERSION "${Titan_VERSION}"
+                          MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.rabiehw1.titan"
+                          MACOSX_BUNDLE_ICON_FILE "titan.icns"
                           MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_BINARY_DIR}/Info.plist
-                          MACOSX_BUNDLE_SHORT_VERSION_STRING "${Ymir_VERSION}")
+                          MACOSX_BUNDLE_SHORT_VERSION_STRING "${Titan_VERSION}")
 
-    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/res/ymir.icns PROPERTIES
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/res/titan.icns PROPERTIES
                                 MACOSX_PACKAGE_LOCATION "Resources")
-    target_sources(ymir-sdl3 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/res/ymir.icns)
+    target_sources(ymir-sdl3 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/res/titan.icns)
 endif()
 
 find_package(cereal CONFIG REQUIRED)
@@ -599,7 +600,7 @@ cmrc_add_resource_library(ymir-sdl3-rc
     res/embed/fonts/SplineSansMono-Bold.ttf
     res/embed/fonts/SplineSansMono-Medium.ttf
 
-    res/embed/images/ymir.png
+    res/embed/images/titan.png
 )
 
 cmrk_copy_runtime_dlls(ymir-sdl3)
@@ -635,7 +636,7 @@ endif()
 
 ## Add icon
 if (WIN32)
-    target_sources(ymir-sdl3 PRIVATE res/ymir.rc)
+    target_sources(ymir-sdl3 PRIVATE res/titan.rc)
 endif ()
 
 ## Make it a Win32 executable (without a console window) on Windows

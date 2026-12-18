@@ -1,3 +1,4 @@
+// Titan contributors modified this file on 2026-12-18 for Titan identity and distribution.
 #include <ymir/gpu/vulkan/vulkan_api.hpp>
 
 #include <ymir/gpu/vulkan/vulkan_debug.hpp>
@@ -26,7 +27,7 @@ vk::UniqueInstance CreateInstance(std::span<const char *const> instanceExtension
     vk::UniqueInstance result;
     // Create a minimal instance to enumerate physical devices
     static const vk::ApplicationInfo applicationInfo = {
-        .pApplicationName = "ymir",
+        .pApplicationName = "Titan",
         .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
         .pEngineName = "ymir",
         .engineVersion = VK_MAKE_VERSION(1, 0, 0),
