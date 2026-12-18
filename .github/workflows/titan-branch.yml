@@ -1,8 +1,8 @@
 name: Titan branch build
 
 # Builds pushes to branches other than main (work in progress) without
-# releasing them: the AVX2 Windows package, with titan-ipl.bin, is kept as a
-# workflow artifact for testing. main is built and released by
+# a production release. Validation branches only upload workflow artifacts.
+# Other branches also publish test prereleases. main is released by
 # titan-release.yml.
 
 on:
@@ -23,6 +23,8 @@ env:
 
 jobs:
   firmware:
+    outputs:
+      branch: ${{ steps.branch.outputs.name }}
     name: Build and test the firmware
     runs-on: ubuntu-24.04
     steps:
@@ -30,6 +32,9 @@ jobs:
       with:
         persist-credentials: false
         submodules: recursive
+    - name: Derive safe branch build name
+      id: branch
+      run: python3 .github/scripts/branch-name.py >> "$GITHUB_OUTPUT"
     - name: Install SH binutils and build tools
       run: |
         sudo apt-get update
@@ -92,7 +97,7 @@ jobs:
             triplet: x64-win-llvm-avx2-static-md
             avx2: "ON"
     env:
-      VERSION: 0.0.0-${{ github.ref_name }}
+      VERSION: 0.0.0-${{ needs.firmware.outputs.branch }}
       ASSET: ${{ matrix.variant.asset }}
     steps:
     # MASM for lzma
@@ -284,10 +289,10 @@ jobs:
 
     - uses: actions/upload-artifact@v4
       with:
-        name: titan-${{ matrix.variant.asset }}
+        name: titan-${{ env.VERSION }}-${{ matrix.variant.asset }}
         path: titan-${{ env.VERSION }}-${{ matrix.variant.asset }}.zip
 
-  # A pre-release per branch (tag test-<branch>), replaced on every build, so
+  # A pre-release per branch build, replaced on a rerun of the same commit, so
   # test builds can be downloaded without signing in. Arcadia only installs
   # the latest regular release and never picks these up.
   publish-test:
@@ -295,16 +300,16 @@ jobs:
       contents: write
     name: Publish test pre-release
     if: ${{ !startsWith(github.ref_name, 'validation-') }}
-    needs: windows
+    needs: [firmware, windows]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: test-${{ github.ref_name }}
+      TAG: test-${{ needs.firmware.outputs.branch }}
       BRANCH_NAME: ${{ github.ref_name }}
     steps:
     - uses: actions/download-artifact@v4
       with:
-        pattern: titan-windows-*
+        pattern: titan-0.0.0-${{ needs.firmware.outputs.branch }}-windows-*
         merge-multiple: true
         path: release
     - name: Replace the pre-release
