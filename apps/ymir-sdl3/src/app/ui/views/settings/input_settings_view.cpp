@@ -1,3 +1,4 @@
+// Modified 2026-12-18 for Titan game menu controls.
 #include "input_settings_view.hpp"
 
 #include <app/events/gui_event_factory.hpp>
@@ -23,6 +24,8 @@ void InputSettingsView::Display() {
     auto &settings = GetSettings().input;
 
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+
+    ImGui::TextUnformatted("Xbox Guide and Esc are reserved for the game menu.");
 
     if (ImGui::BeginTable("periph_ports", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableNextRow();
@@ -87,7 +90,7 @@ void InputSettingsView::Display() {
         "this mode, click with the mice you wish to bind to controllers. The first available controller will be bound "
         "to each mouse.\n"
         "\n"
-        "While any mouse is captured, the system cursor will be completely disabled. You can press ESC to release all "
+        "While any mouse is captured, the system cursor will be completely disabled. Press Esc to open the game menu and release all "
         "mice and regain control of the system cursor.\n"
         "The system cursor is reenabled if Titan loses focus or a window is opened by other means, such as opening the "
         "Settings window with the shortcut or triggering a debugger breakpoint.");

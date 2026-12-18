@@ -12,6 +12,17 @@ Titan integrates with Arcadia through these features.
 
 Titan ships its own clean-room Saturn firmware, `titan-ipl.bin` (source in [firmware/](firmware/), rules and plan in [docs/titan-firmware.md](docs/titan-firmware.md)). It boots discs without a Sega BIOS and is used whenever the profile has no IPL ROM of its own. It is new: the boot path and the core services work on Titan's test disc, while commercial games, saves (backup memory) and the audio CD player still need work. A Saturn IPL ROM in the profile's `roms\ipl` folder is used instead when present.
 
+## Game menu
+
+Press **Xbox Guide** or **Esc** during play to open the game menu. Press either
+again or press **B** to close it. Use the D-pad or arrow keys to navigate and
+**A** or **Enter** to select. Opening the menu releases captured mice and keeps
+fullscreen active. In Settings, Esc goes back or cancels input binding.
+
+During the Power On opening, Esc or Start skips the movie. Release the button
+before opening the menu. F2 remains the default quick-save key and Shift+F2
+undoes a save.
+
 ## Launching, logs and releases
 
 Arcadia starts Titan as:

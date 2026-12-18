@@ -101,6 +101,7 @@
 #endif
 #include <app/services/gfx/gfx_adapters.hpp>
 
+#include <app/input/game_menu.hpp>
 #include <app/input/input_backend_sdl3.hpp>
 
 #include <app/ui/fonts/IconsMaterialSymbols.h>
@@ -1409,6 +1410,7 @@ void App::RunEmulator() {
         if (result) introTexture = result.Value();
         else power_on_cancel();
     }
+    input::GameMenuShortcuts gameMenuShortcuts;
     bool gameplayMenuOpen = false;
     bool waitForPadRelease = false;
     bool settingsHadGamepad = false;
@@ -1588,6 +1590,7 @@ void App::RunEmulator() {
                 m_settingsOpenedFromGameMenu = false;
                 settingsWindow.Open = false;
             }
+            m_mouseCaptureService.ReleaseAllMice();
             gameplayMenuOpen = true;
             waitForPadRelease = true;
             gameplayMenuItem = 0;
@@ -1616,12 +1619,18 @@ void App::RunEmulator() {
                 (evt.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || evt.type == SDL_EVENT_GAMEPAD_BUTTON_UP ||
                  evt.type == SDL_EVENT_GAMEPAD_AXIS_MOTION || evt.type == SDL_EVENT_KEY_DOWN ||
                  evt.type == SDL_EVENT_KEY_UP)) continue;
-            // Claim the menu inputs before either ImGui or the Saturn sees them.
-            if (evt.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
-                evt.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE &&
-                !gameplayMenuOpen && !inputContext.IsCapturing()) {
-                openGameplayMenu();
+            // The Power On movie owns Esc until its skip/release sequence finishes.
+            switch (gameMenuShortcuts.Route(evt, gameplayMenuOpen, inputContext.IsCapturing(),
+                                            io.WantCaptureKeyboard || settingsWindow.HasFocus())) {
+            case input::MenuInput::Toggle:
+                if (gameplayMenuOpen) {
+                    gameplayMenuOpen = false;
+                } else {
+                    openGameplayMenu();
+                }
                 continue;
+            case input::MenuInput::Consume: continue;
+            case input::MenuInput::Pass: break;
             }
             const bool padButton = evt.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
                                    evt.type == SDL_EVENT_GAMEPAD_BUTTON_UP;
@@ -1640,15 +1649,6 @@ void App::RunEmulator() {
                 }
                 continue;
             }
-            if (evt.type == SDL_EVENT_KEY_DOWN && !evt.key.repeat &&
-                evt.key.scancode == SDL_SCANCODE_F2 && !inputContext.IsCapturing()) {
-                if (gameplayMenuOpen) {
-                    gameplayMenuOpen = false;
-                } else {
-                    openGameplayMenu();
-                }
-                continue;
-            }
             if (gameplayMenuOpen && (evt.type == SDL_EVENT_KEY_DOWN || evt.type == SDL_EVENT_KEY_UP)) {
                 if (evt.type == SDL_EVENT_KEY_DOWN && !evt.key.repeat) {
                     switch (evt.key.scancode) {
@@ -1657,7 +1657,6 @@ void App::RunEmulator() {
                     case SDL_SCANCODE_LEFT: moveGameplayMenu(-1, 0); break;
                     case SDL_SCANCODE_RIGHT: moveGameplayMenu(1, 0); break;
                     case SDL_SCANCODE_RETURN: gameplayMenuAction = gameplayMenuItem; break;
-                    case SDL_SCANCODE_ESCAPE: gameplayMenuOpen = false; break;
                     default: break;
                     }
                 }
@@ -1692,17 +1691,6 @@ void App::RunEmulator() {
                                                   input::SDL3ToKeyModifier(evt.key.mod), evt.key.down);
                 }
 
-                // Handle ESC key press actions
-                if (evt.key.scancode == SDL_SCANCODE_ESCAPE && evt.key.down) {
-                    // Leave full screen while not focused on ImGui windows
-                    if (!io.WantCaptureKeyboard && settings.video.fullScreen) {
-                        settings.video.fullScreen = false;
-                        settings.MakeDirty();
-                    }
-
-                    // Restore system mouse cursor and release captured mice
-                    m_mouseCaptureService.ReleaseAllMice();
-                }
                 break;
 
             case SDL_EVENT_MOUSE_ADDED:
