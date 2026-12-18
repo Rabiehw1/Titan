@@ -64,6 +64,8 @@ jobs:
         echo "Titan ${version} (${tag})" >> "$GITHUB_STEP_SUMMARY"
 
   firmware:
+    outputs:
+      ipl: ${{ steps.identity.outputs.hash }}
     name: Build and test the firmware
     runs-on: ubuntu-24.04
     steps:
@@ -113,6 +115,14 @@ jobs:
           -DCMAKE_CXX_COMPILER=clang++ -DYmir_LIBRARY_ONLY=ON -DYmir_ENABLE_TESTS=OFF \
           -DYmir_ENABLE_DEVLOG=OFF -DYmir_DEV_BUILD=OFF -DYmir_ENABLE_IPO=OFF -DTitan_FIRMWARE_TOOLS=ON
         cmake --build build-fw --target fwrun
+    - name: Identify the firmware with the core's IPL loader
+      id: identity
+      run: |
+        hash=$(build-fw/firmware/tools/fwrun firmware/build/titan-ipl.bin --ipl-hash)
+        [[ "$hash" =~ ^[A-F0-9]{32}$ ]]
+        echo "hash=$hash" >> "$GITHUB_OUTPUT"
+    - name: Check reset and IPL-specific diagnostics
+      run: sh firmware/tests/run_watch.sh build-fw firmware/build/titan-ipl.bin
     - name: Boot the test disc
       run: firmware/tests/run_bootdisc.sh build-fw/firmware/tools/fwrun firmware/build/titan-ipl.bin firmware/tests/bootdisc/build/bootdisc.iso
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -126,8 +136,7 @@ jobs:
 
   windows:
     name: Build Windows ${{ matrix.variant.name }}
-    # Runs alongside the firmware job; publish adds titan-ipl.bin to the zips.
-    needs: tag
+    needs: [tag, firmware]
     runs-on: windows-2025
     # The standard build runs on any x86-64 PC; the AVX2 build is faster on
     # processors that have AVX2, and Arcadia picks it for them.
@@ -223,6 +232,7 @@ jobs:
         -DYmir_DEV_BUILD=OFF
         -DYmir_LIBRARY_ONLY=OFF
         "-DTitan_VERSION=${{ env.VERSION }}"
+        "-DTitan_IPL_HASH=${{ needs.firmware.outputs.ipl }}"
         "-DTitan_COMMIT=${{ github.sha }}"
         -S ${{ github.workspace }}
         -G Ninja

@@ -57,6 +57,12 @@ cmake -B build-fw -DYmir_LIBRARY_ONLY=ON -DTitan_FIRMWARE_TOOLS=ON
 cmake --build build-fw --target fwrun
 ```
 
+To enable firmware diagnostics in a local frontend build, pass
+`-DTitan_IPL_HASH=$(build-fw/firmware/tools/fwrun firmware/build/titan-ipl.bin --ipl-hash)`
+to CMake. Only the exact image identified at build time gets Titan diagnostics.
+Other images and builds without an identity keep generic CPU reporting.
+Both Windows workflows use the loader hash of the firmware they test and ship.
+
 `tests/bootdisc` builds a small homebrew test disc (Titan's own boot header
 and program, `pip install pycdlib` for the ISO) that uses the services and
 records what worked. `tests/run_bootdisc.sh` boots it and checks the

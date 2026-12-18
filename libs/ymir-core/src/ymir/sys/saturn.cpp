@@ -171,6 +171,7 @@ Saturn::Saturn()
 }
 
 void Saturn::Reset(bool hard) {
+    ++m_bootGeneration;
     m_system.clockSpeed = sys::ClockSpeed::_320;
     m_system.UpdateClockRatios();
 
@@ -223,6 +224,7 @@ const sys::ClockRatios &Saturn::GetClockRatios() const noexcept {
 
 void Saturn::LoadIPL(std::span<uint8, sys::kIPLSize> ipl) {
     mem.LoadIPL(ipl);
+    ++m_bootGeneration;
 }
 
 void Saturn::LoadCDBlockROM(std::span<uint8, sh1::kROMSize> rom) {

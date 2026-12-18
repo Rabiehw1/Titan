@@ -217,15 +217,37 @@ void SetGame(const fs::path &path) {
 }
 
 void Watch(ymir::Saturn &saturn) {
-    static uint64_t frame = 0;
-    static uint32_t logPrinted = 0;
-    static bool gameStarted = false;
-    static bool faultReported = false;
     if (g_logsDir.empty()) {
         return;
     }
+    // Watch runs on the emulator thread. Discard every cursor, including
+    // one-shot fault reporting, even if a reset loads the same ROM.
+    static const ymir::Saturn *owner = nullptr;
+    static uint64_t generation = 0;
+    static uint64_t frame = 0;
+    static uint32_t logPrinted = 0;
+    static uint32_t trapsPrinted = 0;
+    static bool gameStarted = false;
+    static bool faultReported = false;
+    static bool titan = false;
+    if (owner != &saturn || generation != saturn.GetBootGeneration()) {
+        owner = &saturn;
+        generation = saturn.GetBootGeneration();
+        frame = logPrinted = trapsPrinted = 0;
+        gameStarted = faultReported = false;
+#ifdef Titan_IPL_HASH
+        titan = ymir::ToString(saturn.GetIPLHash()) == Titan_IPL_HASH;
+#endif
+    }
     frame++;
-    if (frame % 30 != 0) {
+    // Where the master CPU is, once a second for two minutes.
+    if (frame % 60 == 0 && frame <= 60 * 120) {
+        auto &probe = saturn.masterSH2.GetProbe();
+        const uint32_t pc = probe.PC();
+        std::printf("[cpu] %3us master PC=%08X PR=%08X SP=%08X%s\n", static_cast<unsigned>(frame / 60), pc, probe.PR(),
+                    probe.R(15), (pc & 0x0FFFFFFF) < 0x00080000 ? " (firmware)" : "");
+    }
+    if (!titan || frame % 30 != 0) {
         return;
     }
     auto &bus = saturn.mainBus;
@@ -278,7 +300,6 @@ void Watch(ymir::Saturn &saturn) {
     // (firmware/src/services.c): a count at 0x06000D00, then up to 16
     // entries of (entry address, caller, first argument, second argument).
     {
-        static uint32_t trapsPrinted = 0;
         const uint32_t count = bus.Peek<uint32_t>(0x06000D00);
         if (count < trapsPrinted) {
             trapsPrinted = 0; // the firmware restarted
@@ -291,14 +312,6 @@ void Watch(ymir::Saturn &saturn) {
                             bus.Peek<uint32_t>(e + 12));
             }
         }
-    }
-
-    // Where the master CPU is, once a second for two minutes.
-    if (frame % 60 == 0 && frame <= 60 * 120) {
-        auto &probe = saturn.masterSH2.GetProbe();
-        const uint32_t pc = probe.PC();
-        std::printf("[cpu] %3us master PC=%08X PR=%08X SP=%08X%s\n", static_cast<unsigned>(frame / 60), pc, probe.PR(),
-                    probe.R(15), (pc & 0x0FFFFFFF) < 0x00080000 ? " (firmware)" : "");
     }
 }
 

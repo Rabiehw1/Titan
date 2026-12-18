@@ -299,6 +299,10 @@ int main(int argc, char **argv) {
 
     auto saturn = std::make_unique<ymir::Saturn>();
     saturn->LoadIPL(std::span<uint8_t, ymir::sys::kIPLSize>(ipl.data(), ipl.size()));
+    if (argc == 3 && !std::strcmp(argv[2], "--ipl-hash")) {
+        std::puts(ymir::ToString(saturn->GetIPLHash()).c_str());
+        return 0;
+    }
     saturn->VDP.SetSoftwareRenderCallback({nullptr, OnFrame});
     {
         // A blank internal backup RAM, as a new Titan profile has.

@@ -50,6 +50,11 @@ struct Saturn {
     /// @param[in] hard `true` to do a hard reset, `false` for a soft reset
     void Reset(bool hard);
 
+    /// @brief Identifies resets and IPL loads for clients tracking firmware state.
+    [[nodiscard]] uint64 GetBootGeneration() const noexcept {
+        return m_bootGeneration;
+    }
+
     /// @brief Erases SMPC settings and does a hard reset.
     void FactoryReset();
 
@@ -419,6 +424,7 @@ private:
 
     /// @brief Global system parameters.
     sys::System m_system;
+    uint64 m_bootGeneration = 0;
 
     /// @brief Whether to use debug tracing.
     bool m_enableDebugTracing = false;
