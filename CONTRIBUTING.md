@@ -1,4 +1,5 @@
-# Contributing to Ymir
+<!-- Modified for Titan on 2026-12-18. Based on documentation by Ymir contributors. -->
+# Contributing to Titan
 
 You can contribute to the project by:
 - Reporting bugs
@@ -9,17 +10,17 @@ The sections below explain how each of them work.
 
 ## Reporting bugs
 
-Before reporting bugs, make sure you also test the [latest nightly build](https://github.com/ymir-emu/Ymir/releases/tag/latest-nightly) -- there's a chance the bug might've been already fixed.
+Before reporting bugs, make sure you also test the [latest release](https://github.com/Rabiehw1/Titan/releases/latest) -- there's a chance the bug might've been already fixed.
 Also refer to the [troubleshooting guide](TROUBLESHOOTING.md) for further instructions that might solve the issue.
 
 Make sure to test the game with the recommended or accurate presets -- go to **Settings > Tweaks** and click the **Recommended** or **Best compatibility/accuracy** buttons in all sections. Specifically:
 - SH-2 clock ratio **must be** at 100% and CD read speed **must be** at 2x. Users reporting issues where these options are not at the default settings will be asked to retry with the defaults.
 - Graphics issues that only occur with the **Deinterlace video** or **Transparent meshes** must be reported as such.
-- Games that are fixed by enabling **Emulate SH-2 cache**, tuning **Emulation step granularity** or enabling **Use low level CD Block emulation** should be reported in the [compatibility list](https://docs.google.com/spreadsheets/d/1SLZzL9LelSlpEmTKy8cjaQnE7mew2uW1rfCgcekO58Q/edit?usp=sharing) instead. They might be added to the internal database if this is the only way they will work.
+- Describe any settings that resolve the problem.
 - Any threading issues should be reported in the dedicated issues. Threaded VDP2 and deinterlacing never cause issues, but threaded VDP1 and SCSP might.
 
-If the bug persists, check that it hasn't already been reported by searching through the [Issues](https://github.com/ymir-emu/Ymir/issues). If you can't find an existing report, open a new one and provide the following information:
-- Ymir version(s) tested (go to **Help > About** and click **Copy version**)
+If the bug persists, check that it hasn't already been reported by searching through the [Issues](https://github.com/Rabiehw1/Titan/issues). If you can't find an existing report, open a new one and provide the following information:
+- Titan version(s) tested (go to **Help > About** and click **Copy version**)
 - The full set of tweakable options (go to **Settings > Tweaks** and click **Copy to clipboard** under the blue box. You can paste this directly in GitHub issues to get a nicely-formatted list)
 - Game name/title, if the bug is specific to a game
 - Game disc image format (CUE + single BIN, CUE + multiple BINs, MAME CHD, etc.)
@@ -27,21 +28,21 @@ If the bug persists, check that it hasn't already been reported by searching thr
 - Expected vs. actual behavior, with screenshots/videos if applicable
 - If the error occurs at a late stage in the game, provide a save/backup file and instructions to reach the point
   - Save states can be provided for difficult to execute actions such as complex fighting game combos
-    - If you provide a save state from a nightly build, you must include the emulator version used to generate it
+    - If you provide a save state from a test build, you must include the emulator version used to generate it
 
 Additional information you can provide that might help identify the issue faster:
 - Emulation settings/tweaks (open **Settings > Tweaks** and click **Copy to clipboard**)
 - Last known working version, if you tested multiple versions and found one that works
 - Output from other emulators (preferably Mednafen), or ideally output from a real Sega Saturn console
-- Operating system, CPU (SSE2/AVX2/ARM), GPU for problems that affect the application as a whole (e.g. Ymir itself freezes, crashes, fails to start, etc.)
+- Operating system, CPU (SSE2/AVX2/ARM), GPU for problems that affect the application as a whole (e.g. Titan itself freezes, crashes, fails to start, etc.)
 
 The more details, the easier it is to find and fix a bug. Don't go overboard, though! Keep it simple and straight to the point.
 
 ## Requesting features or improvements
 
-As with bugs, make sure the feature hasn't been already requested by searching existing [Issues](https://github.com/ymir-emu/Ymir/issues).
+As with bugs, make sure the feature hasn't been already requested by searching existing [Issues](https://github.com/Rabiehw1/Titan/issues).
 
-The issue should explain what you want to see added or improved in Ymir. Provide examples, screenshots or links to other emulators or applications for inspiration.
+The issue should explain what you want to see added or improved in Titan. Provide examples, screenshots or links to other emulators or applications for inspiration.
 
 ## Proposing pull requests
 
@@ -49,29 +50,16 @@ Pull requests must explain what they're proposing and the rationale behind chang
 
 Code contributions must follow the code standards and formatting guidelines described below.
 
-### AI usage guidelines
+### Firmware
 
-Ymir's code is, to the author's knowledge, entirely human-written. AI has only been used to acquire knowledge by researching topics relevant but external to the codebase (such as Direct3D 12) and summarizing/clarifying Sega Saturn documentation, infamous for its awkward wording. All knowledge has been double-checked against original sources to ensure accuracy.
-
-We used to have a strict usage guideline that allowed light AI usage without letting it run the show, but that was clearly too permissive. So, from now on, the following rules apply.
-
-We do not accept any work that had AI assistance from [Large Language Models](https://en.wikipedia.org/wiki/Large_language_model), [image diffusion models](https://en.wikipedia.org/wiki/Diffusion_model) or other similar technologies in any way, shape or form at any point of the development process. This rule applies to *any* form of AI assistance using any tools or methods, including, but not limited to:
-- Conversational code generation, such as asking ChatGPT, Claude, Gemini and others to produce code snippets.
-- Any usage of coding assistants integrated in IDEs such as in Cursor.dev, Jetbrains's IDEs, Visual Studio, VS Code, Zed and similar.
-- Any amount of agentic coding with Claude Code, OpenAI Codex, OpenCode or others.
-- Feeding Ymir's source code to an LLM for any reason.
-
-Pull requests found or suspected to be made with such tools or methods will be closed. Dishonesty will result in a ban from the repository.
-
-Using AI tools for acquiring **external** knowledge (i.e. **not Ymir**) as stated in the first paragraph is fine, as long as **you**, the **human**, actually learn about whatever topic you're asking and do your due diligence to verify the accuracy against original sources and documentation. If you want to learn about Ymir, you, the human, will have to deep dive into its source code like any software developer would before LLMs were unleashed upon this world. We trust that you will follow through with this promise.
-
-Please [read this carefully](https://codeberg.org/ethical-foss/open-slopware/src/branch/main/why_not_llms.md). There should be no situation where AI tools are *needed* -- we've made wonderful discoveries and built all the amazing technology that led to this day without their help, and we can continue to do so without "missing out" on whatever gains are promised.
+Read [the clean-room rules](docs/titan-firmware.md) before changing firmware.
+Never attach copyrighted ROMs, game images or unredacted private logs to a report.
 
 ### Library usage guidelines
 
 See the comments at the top of [vendor/CMakeLists.txt](/vendor/CMakeLists.txt) for general rules on how to include external libraries to the project. The most important aspect to keep in mind is that it should be easy to compile the project in all platforms without requiring additional (manual) steps. See [COMPILING.md](/COMPILING.md) for the current build instructions -- you'll notice that in every platform all you need is a few system dependencies, a C++ compiler, Ninja (optional but ideal) and CMake, nothing else.
 
-Ymir's dependencies come as [vcpkg](https://github.com/microsoft/vcpkg) ports or live under the `vendor/` directory as submodules or source trees. vcpkg should be preferred for complex dependencies, **except for** `ymir-core` which is deliberately configured to *not* use it to ensure Ymir's emulation core can be easily used as a vendored library in other C++ projects.
+Titan's dependencies come as [vcpkg](https://github.com/microsoft/vcpkg) ports or live under the `vendor/` directory as submodules or source trees. vcpkg should be preferred for complex dependencies, **except for** `ymir-core` which is deliberately configured to *not* use it to ensure Titan's emulation core can be easily used as a vendored library in other C++ projects.
 
 ### Architectural guidelines
 
@@ -80,7 +68,7 @@ The project uses the following directory structure for its CMake targets:
 - `libs/`: Libraries - targets that produce a linkable static or dynamic library
 - `tests/`: Tests - unit tests, integration tests, end-to-end tests, etc. (typically executable targets)
 
-Ymir **strongly** separates frontend and backend concerns in different CMake targets. `ymir-core` represents the primary backend target in the project, dealing **exclusively** with Sega Saturn emulation and providing *platform-agnostic* input, output and control interfaces. The primary frontend target is `ymir-sdl3` which uses the emulation core and implements a user interface based on SDL3 and ImGui.
+Titan **strongly** separates frontend and backend concerns in different CMake targets. `ymir-core` represents the primary backend target in the project, dealing **exclusively** with Sega Saturn emulation and providing *platform-agnostic* input, output and control interfaces. The primary frontend target is `ymir-sdl3` which uses the emulation core and implements a user interface based on SDL3 and ImGui.
 
 For this reason, frontend libraries like SDL3, Qt, ImGui, GLFW, SFML and similar **MUST NOT** be included in `ymir-core`, because this makes it harder (if not impossible) to port the emulation core to other systems.
 
@@ -91,7 +79,7 @@ Middleware targets could potentially exist if there is demand for them. One such
 ### Coding guidelines
 
 Avoid static initializers and global objects. These should only be used for process-wide features, usually dealing directly with operating system functionality such as controlling the mouse cursor or managing virtual memory.
-Ymir puts everything into objects for a good reason - you can run multiple emulator cores in a single process for advanced features like parallel frame search or reuse components to create a VDP debugger with an independent VDP renderer, for example.
+Titan puts everything into objects for a good reason - you can run multiple emulator cores in a single process for advanced features like parallel frame search or reuse components to create a VDP debugger with an independent VDP renderer, for example.
 
 Do use classes and light OOP. Prefer composition over inheritance and avoid `virtual` functions if possible, especially in hot paths.
 Avoid tightly coupling objects - use callbacks, interfaces or similar forms of indirection.
@@ -110,7 +98,7 @@ If you use plain `enum`s, prefix every entry with a common name or put them in a
 
 Do use and extend existing utility classes throughout the code base. Utility types in [ymir-core](/libs/ymir-core/include/ymir/util) are also available in library consumers such as the SDL3 frontend app.
 
-Do use Ymir's [core types](/libs/ymir-core/include/ymir/core/types.hpp) (`uint8..64` and `sint8..64`). Prefer these sized ints if the values are known to have a specific bit width.
+Do use Titan's [core types](/libs/ymir-core/include/ymir/core/types.hpp) (`uint8..64` and `sint8..64`). Prefer these sized ints if the values are known to have a specific bit width.
 
 Do write comments explaining complex implementations (the "why") and to separate logical chunks of code for clarity. Line separators should extend to 80 columns.
 
@@ -119,7 +107,7 @@ Do write Doxygen documentation blocks using triple-slash comments (`///`) or dou
 In hot code paths, performance trumps clean code. Use all tricks under your sleeve, but don't abuse undefined or compiler-specific behavior.
 Intrinsics and OS-specific functions are OK, relying on member function pointer layouts of a particular compiler is not.
 
-Keep in mind Ymir compiles with MSVC, GCC and Clang on Windows, Linux, macOS and FreeBSD.
+Keep in mind Titan compiles with MSVC, GCC and Clang on Windows, Linux, macOS and FreeBSD.
 If you rely on OS-specific behavior, you should implemented equivalent versions for all of these OSes and/or provide a generic fallback implementation relying on the standard C++ library.
 See [util/event.cpp](/libs/ymir-core/src/ymir/util/event.cpp) for an example that covers all bases - Windows, Linux, macOS, FreeBSD and a generic implementation.
 
@@ -166,4 +154,4 @@ Make sure to run your IDE's automatic code formatting or run `clang-format` on a
 - Avoid excessive abbreviation. Only use well-known abbreviations such as `num` or `calc`.
   - Also avoid excessive verbosity. `numberOfElementsInList` is bad; `numListElems` is good; `listSize` is better.
 - Follow original documentation naming conventions for Saturn components: VDP1, VDP2, SCSP, SCU, etc.
-  - The same applies to external components such as the SH-2 and MC68EC000 CPUs. The two main CPUs are referred to as MSH2 and SSH2 in Ymir, abbreviating Hitachi/Renesas's naming conventions and following names seen in datasheets.
+  - The same applies to external components such as the SH-2 and MC68EC000 CPUs. The two main CPUs are referred to as MSH2 and SSH2 in Titan, abbreviating Hitachi/Renesas's naming conventions and following names seen in datasheets.
