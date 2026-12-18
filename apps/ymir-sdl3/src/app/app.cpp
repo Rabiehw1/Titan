@@ -2969,6 +2969,18 @@ void App::RunEmulator() {
             }
         }
 
+        // Submit the overlay while the ImGui frame and viewport are still active.
+        if (introTexture) {
+            auto *draw = ImGui::GetForegroundDrawList(ImGui::GetMainViewport());
+            draw->AddRectFilled({0, 0}, io.DisplaySize, IM_COL32_BLACK);
+            if (introSerial) {
+                const float scale = std::min(io.DisplaySize.x / 1280.f, io.DisplaySize.y / 720.f);
+                const float x = (io.DisplaySize.x - 1280 * scale) * .5f;
+                const float y = (io.DisplaySize.y - 720 * scale) * .5f;
+                draw->AddImage(m_graphicsService.GetImGuiTextureID(*introTexture), {x, y},
+                               {io.DisplaySize.x - x, io.DisplaySize.y - y});
+            }
+        }
         ImGui::Render();
 
         // Clear screen
@@ -3116,17 +3128,6 @@ void App::RunEmulator() {
 
         screen.resolutionChanged = false;
 
-        if (introTexture) {
-            auto *draw = ImGui::GetForegroundDrawList();
-            draw->AddRectFilled({0, 0}, io.DisplaySize, IM_COL32_BLACK);
-            if (introSerial) {
-                const float scale = std::min(io.DisplaySize.x / 1280.f, io.DisplaySize.y / 720.f);
-                const float x = (io.DisplaySize.x - 1280 * scale) * .5f;
-                const float y = (io.DisplaySize.y - 720 * scale) * .5f;
-                draw->AddImage(m_graphicsService.GetImGuiTextureID(*introTexture), {x, y},
-                               {io.DisplaySize.x - x, io.DisplaySize.y - y});
-            }
-        }
         // Render ImGui widgets
         m_graphicsService.ImGuiRenderFrame();
 
