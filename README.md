@@ -19,7 +19,7 @@ again or press **B** to close it. Use the D-pad or arrow keys to navigate and
 **A** or **Enter** to select. Opening the menu releases captured mice and keeps
 fullscreen active. In Settings, Esc goes back or cancels input binding.
 
-During the Power On opening, Esc or Start skips the movie. Release the button
+During the Power On opening, Start, A or Esc skips the movie. Release the button
 before opening the menu. F2 remains the default quick-save key and Shift+F2
 undoes a save.
 
