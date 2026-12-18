@@ -12,6 +12,13 @@
     #include <objc/message.h>
 #endif
 
+#ifdef _WIN32
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #include <windows.h>
+#endif
+
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
@@ -84,8 +91,15 @@ int main(int argc, char **argv) {
         std::filesystem::path logsDir = std::filesystem::path{std::u8string{logsPath.begin(), logsPath.end()}};
         if (logsDir.empty()) {
 #ifdef _WIN32
-            if (const wchar_t *env = _wgetenv(L"TITAN_LOGS"); env != nullptr && *env != L'\0') {
-                logsDir = env;
+            // The narrow CRT environment may already have lost characters.
+            const DWORD capacity = GetEnvironmentVariableW(L"TITAN_LOGS", nullptr, 0);
+            if (capacity > 1) {
+                std::wstring value(capacity, L'\0');
+                const DWORD length = GetEnvironmentVariableW(L"TITAN_LOGS", value.data(), capacity);
+                if (length > 0 && length < capacity) {
+                    value.resize(length);
+                    logsDir = value;
+                }
             }
 #else
             if (const char *env = std::getenv("TITAN_LOGS"); env != nullptr && *env != '\0') {
