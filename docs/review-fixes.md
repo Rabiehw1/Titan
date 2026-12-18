@@ -22,8 +22,10 @@ are in [the firmware guide](../firmware/README.md). After building fwrun,
 run `sh firmware/tests/run_watch.sh build-fw firmware/build/titan-ipl.bin`.
 The test loads the same image under a new name, resets, changes one byte,
 then loads a blank image. Expect all four CPU samples and only the first
-two faults and traps. No third-party firmware is required. A local test
-using a simulated bus passed, including JSON session output in José 日本.
+two faults and traps. No third-party firmware is required. The test passed with the Linux core and the verified Titan v0.1.36
+release IPL (loader hash `1B43C465D1916E789C87AFC4DEF82FD1`), including
+JSON session output in José 日本. A simulated bus also confirmed that unknown
+images never access Titan-specific addresses.
 An official external BIOS is excluded by the clean-room rules.
 
 ## #21 Windows log folder
@@ -44,7 +46,10 @@ switch. The four combinations passed clean Linux CMake 3.31.6 / Ninja target
 generation with `-DYmir_LIBRARY_ONLY=ON -DYmir_ENABLE_TESTS=OFF -DYmir_ENABLE_IPO=OFF`
 and independent `-DTitan_CUECHECK=ON|OFF` and `-DTitan_REWINDCHECK=ON|OFF`.
 Inspect `ninja -C <build> -t targets` for `titan-cuecheck` and
-`titan-rewindcheck`. No tracked minimal preset disabled both tools.
+`titan-rewindcheck`. Both tools built using GCC 14.2.
+Reconfiguring a shared build tree in all four modes and building each
+enabled target also passed, as did all seven synthetic CUE layouts from
+`tools/cuecheck/check_cue_layouts.py`. No tracked minimal preset disabled both tools.
 
 ## #23 Release inputs
 
@@ -54,7 +59,8 @@ still used the floating controller database and unchecked DXC. It now shares
 the same pins and cache checks. The downloaded controller file, license and
 DXC ZIP matched all three SHA-256 values in `.github/release-inputs.env`.
 Appending a byte broke each digest. Microsoft's v1.9.2609 GitHub release
-metadata independently confirmed the ZIP digest. Actionlint 1.7.7 passed
+metadata independently confirmed the ZIP digest. Both x64 DLLs matched
+the corresponding files in the verified Titan v0.1.36 ZIP byte for byte. Actionlint 1.7.7 passed
 both workflows. Windows packaging and live GitHub runs remain untested.
 
 ## Rollback
