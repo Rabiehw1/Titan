@@ -1,7 +1,7 @@
 /* Titan's clean-room Saturn firmware: start-up and disc boot.
  *
  * Boot order (docs/titan-firmware.md, "Source log"): set up the BIOS
- * services, show Titan's screen, ask the drive to authenticate the disc and
+ * services, initialize video, ask the drive to authenticate the disc and
  * accept only an original Saturn disc, load the initial program (IP) from
  * the system area to 0x06002000, load the first file of the root directory
  * to its 1st read address, then start the IP's code on the IP's stack.
@@ -55,8 +55,13 @@ static uint32_t be32(const uint8_t *p)
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
 }
 
+static int showing_error;
+
 static void status(const char *line1, const char *line2)
 {
+    showing_error = 1;
+    screen_text_centered(56, 6, COLOR_ACCENT, "TITAN");
+    screen_text_centered(110, 1, COLOR_DIM, "SATURN FIRMWARE");
     screen_clear_rows(140, 40);
     screen_text_centered(144, 2, COLOR_TEXT, line1);
     if (line2) {
@@ -140,7 +145,13 @@ static int address_ok(uint32_t address, uint32_t size)
 static void boot_disc(void)
 {
     for (;;) {
-        status("READING DISC", 0);
+        /* Clear diagnostics on retry. Power On must only hold a game
+         * picture or an actionable error, never a progress screen. */
+        if (showing_error) {
+            screen_clear_rows(56, 124);
+            showing_error = 0;
+        }
+        log_line("READING DISC");
         if (cd_init()) {
             status("CD DRIVE NOT RESPONDING", 0);
             wait_frames(120);
@@ -204,7 +215,7 @@ static void boot_disc(void)
             continue;
         }
 
-        status("STARTING", 0);
+        log_line("STARTING");
         if (load_file(lba, size, first_addr | 0x20000000u)) {
             status("COULDN'T READ THE PROGRAM", 0);
             wait_frames(120);
@@ -260,8 +271,6 @@ void titan_main(void)
     smpc_command(SMPC_SSHOFF);
 
     screen_init();
-    screen_text_centered(56, 6, COLOR_ACCENT, "TITAN");
-    screen_text_centered(110, 1, COLOR_DIM, "SATURN FIRMWARE");
     boot_disc();
 }
 

@@ -35,7 +35,7 @@ void screen_init(void)
     REG16(VDP2_CRAM + COLOR_ACCENT * 2) = rgb(232, 184, 72);
     REG16(VDP2_CRAM + COLOR_DIM * 2) = rgb(136, 148, 176);
 
-    REG16(VDP2_VRAM + BACK_COLOR_OFFSET) = rgb(16, 24, 48);
+    REG16(VDP2_VRAM + BACK_COLOR_OFFSET) = 0; /* black until the game or a disc error */
     REG16(VDP2_REG(0x0AC)) = (uint16_t)((BACK_COLOR_OFFSET >> 17) & 7); /* BKTAU */
     REG16(VDP2_REG(0x0AE)) = (uint16_t)(BACK_COLOR_OFFSET >> 1);       /* BKTAL */
 
