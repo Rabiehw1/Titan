@@ -230,9 +230,10 @@ void Watch(ymir::Saturn &saturn) {
     static bool gameStarted = false;
     static bool faultReported = false;
     static bool titan = false;
-    if (owner != &saturn || generation != saturn.GetBootGeneration()) {
+    const auto currentGeneration = saturn.GetBootGeneration();
+    if (owner != &saturn || generation != currentGeneration) {
         owner = &saturn;
-        generation = saturn.GetBootGeneration();
+        generation = currentGeneration;
         frame = logPrinted = trapsPrinted = 0;
         gameStarted = faultReported = false;
 #ifdef Titan_IPL_HASH

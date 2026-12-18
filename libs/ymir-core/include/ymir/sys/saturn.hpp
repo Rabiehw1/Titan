@@ -32,6 +32,9 @@ See @ref index for instructions on how to use the emulator.
 
 #include <ymir/media/cd_interface.hpp>
 
+#include <atomic>
+#include <mutex>
+
 namespace ymir {
 
 /// @brief Represents an emulated Sega Saturn system.
@@ -424,7 +427,10 @@ private:
 
     /// @brief Global system parameters.
     sys::System m_system;
-    uint64 m_bootGeneration = 0;
+    // A frontend can choose an IPL on its GUI thread while the emulation
+    // thread is sampling diagnostics. Publish the generation after the hash.
+    mutable std::mutex m_iplMutex;
+    std::atomic<uint64> m_bootGeneration{0};
 
     /// @brief Whether to use debug tracing.
     bool m_enableDebugTracing = false;

@@ -223,6 +223,7 @@ const sys::ClockRatios &Saturn::GetClockRatios() const noexcept {
 }
 
 void Saturn::LoadIPL(std::span<uint8, sys::kIPLSize> ipl) {
+    std::lock_guard lock{m_iplMutex};
     mem.LoadIPL(ipl);
     ++m_bootGeneration;
 }
@@ -236,6 +237,7 @@ void Saturn::LoadInternalBackupMemoryImage(std::filesystem::path path, bool copy
 }
 
 XXH128Hash Saturn::GetIPLHash() const noexcept {
+    std::lock_guard lock{m_iplMutex};
     return mem.GetIPLHash();
 }
 
