@@ -83,10 +83,17 @@ int main(int argc, char **argv) {
         // Session files for launchers (README.md, "Launching, logs and releases").
         std::filesystem::path logsDir = std::filesystem::path{std::u8string{logsPath.begin(), logsPath.end()}};
         if (logsDir.empty()) {
+#ifdef _WIN32
+            if (const wchar_t *env = _wgetenv(L"TITAN_LOGS"); env != nullptr && *env != L'\0') {
+                logsDir = env;
+            }
+#else
             if (const char *env = std::getenv("TITAN_LOGS"); env != nullptr && *env != '\0') {
                 const std::string s = env;
                 logsDir = std::filesystem::path{std::u8string{s.begin(), s.end()}};
-            } else if (!progOpts.profilePath.empty()) {
+            }
+#endif
+            if (logsDir.empty() && !progOpts.profilePath.empty()) {
                 logsDir = progOpts.profilePath / "logs";
             }
         }
