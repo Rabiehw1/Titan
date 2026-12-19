@@ -205,7 +205,10 @@ void DisplayService::LoadFonts() {
 
     style.FontSizeBase = 16.0f;
 
+    // cmrc keeps the embedded font buffers alive for the lifetime of the application.
     ImFontConfig config;
+    config.FontDataOwnedByAtlas = false;
+    static constexpr ImWchar iconsRanges[] = {ICON_MIN_MS, ICON_MAX_16_MS, 0};
 
     auto embedfs = cmrc::Ymir_sdl3_rc::get_filesystem();
 
@@ -219,13 +222,16 @@ void DisplayService::LoadFonts() {
 
         cmrc::file file = embedfs.open(path);
 
-        ImFont *font = io.Fonts->AddFontFromMemoryTTF((void *)file.begin(), file.size(), style.FontSizeBase, &config);
+        // ImGui uses the first matching glyph. Inter has private alternates at Material Symbols codepoints.
+        ImFontConfig textConfig = config;
+        textConfig.GlyphExcludeRanges = includeIcons ? iconsRanges : nullptr;
+        ImFont *font = io.Fonts->AddFontFromMemoryTTF((void *)file.begin(), file.size(), style.FontSizeBase, &textConfig);
         IM_ASSERT(font != nullptr);
         if (includeIcons) {
             cmrc::file iconFile = embedfs.open("fonts/MaterialSymbolsOutlined_Filled-Regular.ttf");
 
-            static const ImWchar iconsRanges[] = {ICON_MIN_MS, ICON_MAX_16_MS, 0};
             ImFontConfig iconsConfig;
+            iconsConfig.FontDataOwnedByAtlas = false;
             iconsConfig.MergeMode = true;
             iconsConfig.PixelSnapH = true;
             iconsConfig.GlyphMinAdvanceX = 20.0f;
