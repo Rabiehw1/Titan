@@ -2622,7 +2622,9 @@ void App::RunEmulator() {
                 // drawList->AddRect(tl, br, 0xFFFF00FF);
 
                 if (m_context.paused) {
-                    drawIndicator(tl, alpha, size, ICON_MS_PAUSE);
+                    if (!gameplayMenuOpen && !m_settingsOpenedFromGameMenu && !settingsWindow.Open) {
+                        drawIndicator(tl, alpha, size, ICON_MS_PAUSE);
+                    }
                 } else {
                     // Determine icon based on speed factor and direction
                     const bool rev = m_context.rewindBuffer.IsRunning() && m_context.rewinding;
