@@ -7,6 +7,8 @@
 #include <string_view>
 #include <utility>
 
+#include <app/console_menu.h>
+
 namespace app::ui {
 
 namespace {
@@ -166,12 +168,24 @@ SettingsWindow::SettingsWindow(SharedContext &context, DrawCommands drawCommands
     , m_cdblockSettingsView(context)
     , m_tweaksSettingsView(context) {
     m_windowConfig.name = "Settings";
-    m_windowConfig.flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking;
+    m_windowConfig.flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove;
     m_windowConfig.allowClosingWithGamepad = false;
 }
 
 void SettingsWindow::OpenHub() {
-    OpenTab(SettingsTab::None);
+    Open = true;
+    m_selectedTab = SettingsTab::None;
+    m_commandPath.clear();
+    m_focusCategory = true;
+    RequestFocus();
+}
+
+void SettingsWindow::OpenLoadSlots() {
+    OpenHub();
+    m_category = SettingsCategory::Saves;
+    m_commandPath.emplace_back("Load state");
+    m_focusCategory = false;
+    m_focusPage = true;
 }
 
 void SettingsWindow::OpenTab(SettingsTab tab) {
@@ -185,34 +199,64 @@ void SettingsWindow::OpenTab(SettingsTab tab) {
 }
 
 void SettingsWindow::PrepareWindow() {
-    const auto *viewport = ImGui::GetMainViewport();
-    const float scale = GetYmirImGuiData()->displayScale;
-    const ImVec2 available(std::max(1.0f, viewport->WorkSize.x - 12.0f * scale),
-                           std::max(1.0f, viewport->WorkSize.y - 12.0f * scale));
-    ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(std::min(880.0f * scale, available.x), std::min(540.0f * scale, available.y)),
-                             ImGuiCond_Appearing);
-    ImGui::SetNextWindowSizeConstraints(
-        ImVec2(std::min(380.0f * scale, available.x), std::min(240.0f * scale, available.y)), available);
+    console_menu::Layout{}.position(true);
 }
 
 void SettingsWindow::DrawContents() {
     m_hasFocus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows | ImGuiFocusedFlags_NoPopupHierarchy);
-    const float scale = GetYmirImGuiData()->displayScale;
-    const ImVec2 available = ImGui::GetContentRegionAvail();
-    const float footerHeight = ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
-    const float height = std::max(1.0f, available.y - footerHeight);
-    if (available.x >= 580.0f * scale) {
-        DrawCategories(192.0f * scale, height);
-        ImGui::SameLine();
-        DrawPage(height);
-    } else {
-        const float categoriesHeight = height * 0.36f;
-        DrawCategories(0.0f, categoriesHeight);
-        DrawPage(std::max(1.0f, height - categoriesHeight - ImGui::GetStyle().ItemSpacing.y));
+    console_menu::Skin skin;
+    console_menu::shade();
+    console_menu::parentCard(m_libraryExit ? "Return to library" : "Quit Titan");
+    auto group = [](SettingsCategory id) {
+        switch (id) {
+        case SettingsCategory::Video: return 1;
+        case SettingsCategory::Audio: return 2;
+        case SettingsCategory::Controllers: return 3;
+        case SettingsCategory::Hardware:
+        case SettingsCategory::Debugger: return 4;
+        default: return 0;
+        }
+    };
+    const int current = group(m_category);
+    int next = console_menu::tabs(current);
+    if (m_hasFocus && !ImGui::IsAnyItemActive() && !m_context.inputContext.IsCapturing()) {
+        if (ImGui::IsKeyPressed(ImGuiKey_PageUp,false) || ImGui::IsKeyPressed(ImGuiKey_GamepadL1,false))
+            next = (current+4)%5;
+        if (ImGui::IsKeyPressed(ImGuiKey_PageDown,false) || ImGui::IsKeyPressed(ImGuiKey_GamepadR1,false))
+            next = (current+1)%5;
     }
+    if (next != current) {
+        for (auto entry : kCategories) {
+            if (group(entry.id) != next) continue;
+            m_category = entry.id;
+            m_selectedTab = SettingsTab::None;
+            m_commandPath.clear();
+            m_focusPage = true;
+            break;
+        }
+    }
+    if (next == 0 || next == 4) {
+        for (auto entry : kCategories) {
+            if (group(entry.id) != next) continue;
+            if (ImGui::GetCursorPosX() > ImGui::GetStyle().WindowPadding.x &&
+                ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(entry.label).x + 24) ImGui::NewLine();
+            if (entry.id == m_category && m_focusCategory) {
+                ImGui::SetKeyboardFocusHere();
+                m_focusCategory = false;
+            }
+            if (ImGui::Button(entry.label)) {
+                m_category = entry.id;
+                m_selectedTab = SettingsTab::None;
+                m_commandPath.clear();
+                m_focusPage = true;
+            }
+            ImGui::SameLine();
+        }
+        ImGui::NewLine();
+    }
+    DrawPage(std::max(1.f, ImGui::GetContentRegionAvail().y - ImGui::GetTextLineHeightWithSpacing()*2));
     ImGui::Separator();
-    ImGui::TextDisabled("D-pad  Move    A  Select    B  Back");
+    ImGui::TextDisabled("LB / RB  Tabs     D-pad  Navigate     A  Select     B  Back");
 
     if (m_hasFocus && !ImGui::IsAnyItemActive() && !m_context.inputContext.IsCapturing() &&
         (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {

@@ -57,6 +57,8 @@ public:
     SettingsWindow(SharedContext &context, DrawCommands drawCommands);
 
     void OpenHub();
+    void OpenLoadSlots();
+    void SetLibraryExit(bool value) { m_libraryExit = value; }
     void OpenTab(SettingsTab tab);
     bool HasFocus() const { return Open && m_hasFocus; }
 
@@ -74,6 +76,7 @@ private:
     SettingsCategory m_category = SettingsCategory::GameDisc;
     SettingsTab m_selectedTab = SettingsTab::None;
     std::vector<std::string> m_commandPath;
+    bool m_libraryExit = false;
     bool m_focusCategory = false;
     bool m_focusPage = false;
     bool m_hasFocus = false;

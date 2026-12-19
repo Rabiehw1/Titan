@@ -107,6 +107,17 @@ void App::DrawSettingsCommands(ui::SettingsCategory category, ui::SettingsComman
             m_context.EnqueueEvent(events::emu::EjectDisc());
         }
         menu.Group("Game session");
+        if (menu.Item("Screenshot", shortcut(actions::general::TakeScreenshot).c_str())) {
+            m_context.EnqueueEvent(events::gui::TakeScreenshot());
+        }
+        if (menu.BeginPage("Restart game")) {
+            if (menu.Item("Cancel")) settingsWindow.OpenHub();
+            if (menu.Item("Confirm restart")) {
+                m_context.EnqueueEvent(events::emu::SoftReset());
+                settingsWindow.Open = false;
+            }
+            menu.EndPage();
+        }
         if (menu.Item("Resume game")) {
             m_settingsOpenedFromGameMenu = false;
             settingsWindow.Open = false;
@@ -200,7 +211,7 @@ void App::DrawSettingsCommands(ui::SettingsCategory category, ui::SettingsComman
             menu.EndPage();
         }
         menu.Group("Backup memory & profile");
-        window("Backup memory manager", m_windowManagerService.BackupMemoryManagerWindow());
+        window("Manage saves", m_windowManagerService.BackupMemoryManagerWindow());
         if (menu.Item("Open profile directory")) {
             SDL_OpenURL(fmt::format("file:///{}", m_context.profile.GetPath(ProfilePath::Root)).c_str());
         }
