@@ -121,6 +121,7 @@
 
 #include <imgui.h>
 #include "console_menu.h"
+#include <memory>
 
 #include <cmrc/cmrc.hpp>
 
@@ -1398,6 +1399,30 @@ void App::RunEmulator() {
     screen.nextFrameTarget = clk::now();
     double avgFrameDelay = 0.0;
 
+    // The graphics service replays this upload when switching backends.
+    // Keep the decoded image owned by its callback until the texture is destroyed.
+    std::optional<gfx::GUITextureHandle> menuArtwork;
+    ScopeGuard releaseMenuArtwork{[&] {
+        if (menuArtwork) m_graphicsService.DestroyTexture(*menuArtwork);
+    }};
+    auto loadMenuArtwork = [&] {
+        const auto png = embedfs.open("images/titan-art.png");
+        int width, height, channels;
+        std::shared_ptr<stbi_uc> pixels(
+            stbi_load_from_memory(reinterpret_cast<const stbi_uc *>(png.begin()), static_cast<int>(png.size()),
+                                  &width, &height, &channels, 4), stbi_image_free);
+        if (!pixels) return;
+        auto result = m_graphicsService.CreateTexture(
+            {.width = static_cast<uint32>(width), .height = static_cast<uint32>(height),
+             .format = gfx::PixelFormat::R8G8B8A8_UNORM, .access = gfx::TextureAccess::Static,
+             .filterMode = gfx::TextureFilterMode::Linear, .name = "Titan menu artwork"},
+            [pixels, width, height](gfx::GUITextureHandle, bool, void *dst, size_t pitch) {
+                const size_t bytes = static_cast<size_t>(width) * 4;
+                for (int y = 0; y < height; ++y)
+                    memcpy(static_cast<char *>(dst) + y * pitch, pixels.get() + y * bytes, bytes);
+            });
+        if (result) menuArtwork = result.Value();
+    };
     std::optional<gfx::GUITextureHandle> introTexture;
     unsigned introSerial = 0;
     bool introPaused = false;
@@ -2390,6 +2415,11 @@ void App::RunEmulator() {
             // Match the Guide menu: each D-pad press moves focus once.
             io.KeyRepeatDelay = std::numeric_limits<float>::max();
         }
+        if (gameplayMenuOpen || settingsWindow.Open) {
+            if (!menuArtwork) loadMenuArtwork();
+            settingsWindow.SetMenuArtwork(menuArtwork ? m_graphicsService.GetImGuiTextureID(*menuArtwork)
+                                                       : ImTextureID{});
+        }
         ImGui::NewFrame();
         io.KeyRepeatDelay = keyRepeatDelay;
 
@@ -2864,7 +2894,8 @@ void App::RunEmulator() {
                     ICON_MS_FOLDER_OPEN "  Load state", ICON_MS_SETTINGS "  Settings",
                     m_options.launchedByArcadia ? ICON_MS_ARROW_BACK_2 "  Return to library" : "Quit Titan"};
                 const float row = std::max(ImGui::GetFrameHeight(), layout.h * .088f);
-                console_menu::art(std::max(1.f, ImGui::GetContentRegionAvail().y - row * 5 -
+                console_menu::art(menuArtwork ? m_graphicsService.GetImGuiTextureID(*menuArtwork) : ImTextureID{},
+                                  std::max(1.f, ImGui::GetContentRegionAvail().y - row * 5 -
                                                 ImGui::GetStyle().ItemSpacing.y * 7 - 2));
                 for (int i = 0; i <= gameplayMenuFooter; ++i) {
                     if (i == gameplayMenuFooter) ImGui::Separator();

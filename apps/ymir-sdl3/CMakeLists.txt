@@ -601,6 +601,7 @@ cmrc_add_resource_library(ymir-sdl3-rc
     res/embed/fonts/SplineSansMono-Medium.ttf
 
     res/embed/images/titan.png
+    res/embed/images/titan-art.png
 )
 
 cmrk_copy_runtime_dlls(ymir-sdl3)

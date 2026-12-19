@@ -206,7 +206,7 @@ void SettingsWindow::DrawContents() {
     m_hasFocus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows | ImGuiFocusedFlags_NoPopupHierarchy);
     console_menu::Skin skin;
     console_menu::shade();
-    console_menu::parentCard(m_libraryExit ? "Return to library" : "Quit Titan");
+    console_menu::parentCard(m_menuArtwork, m_libraryExit ? "Return to library" : "Quit Titan");
     auto group = [](SettingsCategory id) {
         switch (id) {
         case SettingsCategory::Video: return 1;

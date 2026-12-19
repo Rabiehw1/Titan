@@ -1,4 +1,4 @@
-// In-game menu chrome. Artwork sampled from the console opening, 2026-12-19.
+// In-game menu chrome. Original opening artwork, 2026-12-19.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -51,29 +51,30 @@ struct Layout {
 inline void shade(){
     ImGui::GetBackgroundDrawList()->AddRectFilled({0,0},ImGui::GetIO().DisplaySize,IM_COL32(7,14,26,207));
 }
-// The packed still avoids runtime file access and works on every ImGui backend.
-inline void art(float height){
-    static constexpr unsigned short rgb[]={
-#include "opening_pixels.inc"
-    };
-    float width=ImGui::GetContentRegionAvail().x;
-    float pixel=std::min(width/120.f,height/96.f);
-    if(pixel<=0) return;
-    ImVec2 p=ImGui::GetCursorScreenPos();
-    p.x+=(width-120*pixel)*.5f;
-    p.y+=(height-96*pixel)*.5f;
-    auto* draw=ImGui::GetWindowDrawList();
-    for(int y=0;y<96;++y){
-        for(int x=0;x<120;){
-            const int c=rgb[y*120+x];
-            int end=x+1;
-            while(end<120 && rgb[y*120+end]==c) ++end;
-            const int alpha=std::min(255,std::min({x+1,120-x,y+1,96-y})*24);
-            draw->AddRectFilled({std::floor(p.x+x*pixel),std::floor(p.y+y*pixel)},
-                {std::floor(p.x+end*pixel),std::floor(p.y+(y+1)*pixel)},
-                IM_COL32((c>>11)*255/31,((c>>5)&63)*255/63,(c&31)*255/31,alpha));
-            x=end;
-        }
+// Keep the full 1344 x 756 source on the GPU. Limit the crop to the
+// decorative sides so the emblem, wordmark and subtitle stay together.
+inline void art(ImTextureID texture, float height) {
+    const float width = ImGui::GetContentRegionAvail().x;
+    if (width <= 0 || height <= 0) return;
+    const float h = std::min(height, width / 1.25f);
+    const float w = std::min(width, h * (16.f / 9.f));
+    const float u = .5f * (1.f - w / (h * (16.f / 9.f)));
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImVec2 a(std::round(p.x + (width-w)*.5f), std::round(p.y + (height-h)*.5f));
+    const ImVec2 b(a.x + std::round(w), a.y + std::round(h));
+    auto* dl = ImGui::GetWindowDrawList();
+    if (texture != ImTextureID{}) {
+        dl->AddImage(texture, a, b, {u,0}, {1.f-u,1});
+        const ImU32 clear = panel & ~IM_COL32_A_MASK;
+        const float edge = h * .075f;
+        dl->AddRectFilledMultiColor(a, {a.x+edge,b.y}, panel,clear,clear,panel);
+        dl->AddRectFilledMultiColor({b.x-edge,a.y}, b, clear,panel,panel,clear);
+        dl->AddRectFilledMultiColor(a, {b.x,a.y+edge}, panel,panel,clear,clear);
+        dl->AddRectFilledMultiColor({a.x,b.y-edge}, b, clear,clear,panel,panel);
+    } else {
+        constexpr auto title = "TITAN / Saturn";
+        const ImVec2 size = ImGui::CalcTextSize(title);
+        dl->AddText({p.x+(width-size.x)*.5f,p.y+(height-size.y)*.5f}, heading, title);
     }
     ImGui::Dummy({width,height});
 }
@@ -92,13 +93,13 @@ inline bool button(const char* label,bool hot,float height){
     return hit;
 }
 constexpr auto flags=ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoCollapse;
-inline void parentCard(const char* exitLabel){
+inline void parentCard(ImTextureID texture, const char* exitLabel){
     Layout l;
     if(!l.wide)return;
     l.position(true,true);
     if(ImGui::Begin("##GameActions",nullptr,flags|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoFocusOnAppearing)){
         float r=std::max(ImGui::GetFrameHeight(),l.h*.086f);
-        art(std::max(1.f,ImGui::GetContentRegionAvail().y-5*r-7*ImGui::GetStyle().ItemSpacing.y-2));
+        art(texture, std::max(1.f,ImGui::GetContentRegionAvail().y-5*r-7*ImGui::GetStyle().ItemSpacing.y-2));
         button("Resume game",false,r);button("Save state",false,r);button("Load state",false,r);
         button("Settings",true,r);ImGui::Separator();button(exitLabel,false,r);
     }
