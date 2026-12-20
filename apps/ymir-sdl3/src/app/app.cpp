@@ -76,7 +76,9 @@
 // processes the events between frames. The debugger performs dirty reads and enqueues writes to be executed in the
 // emulator thread. Video and audio callbacks use minimal synchronization.
 
+// Titan contributors modified this file on 2026-12-20 for Arcadia TV.
 #include "app.hpp"
+#include "arcadia_tv.h"
 #include "../power-on.h"
 #include "session.hpp"
 
@@ -660,7 +662,7 @@ void App::RunEmulator() {
 
         // Find best matching display mode and sanitize setting
         auto &mode = settings.video.fullScreenMode;
-        const bool borderless = settings.video.borderlessFullScreen;
+        const bool borderless = arcadia_tv::active() || settings.video.borderlessFullScreen;
         if (!borderless && mode.IsValid()) {
             SDL_DisplayID displayID = m_context.GetSelectedDisplay();
             SDL_DisplayMode closest;
@@ -682,7 +684,7 @@ void App::RunEmulator() {
     // Create window
 
     // Apply command line override
-    if (m_options.fullScreen) {
+    if (!arcadia_tv::active() && m_options.fullScreen) {
         settings.video.fullScreen = true;
     }
 
@@ -786,7 +788,7 @@ void App::RunEmulator() {
         SDL_SetNumberProperty(windowProps, SDL_PROP_WINDOW_CREATE_X_NUMBER, windowX);
         SDL_SetNumberProperty(windowProps, SDL_PROP_WINDOW_CREATE_Y_NUMBER, windowY);
         SDL_SetBooleanProperty(windowProps, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, true);
-        SDL_SetBooleanProperty(windowProps, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, settings.video.fullScreen.Get());
+        SDL_SetBooleanProperty(windowProps, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, arcadia_tv::active() || settings.video.fullScreen.Get());
 #if YMIR_PLATFORM_HAS_VULKAN
         SDL_SetBooleanProperty(windowProps, SDL_PROP_WINDOW_CREATE_VULKAN_BOOLEAN, true);
 #endif
@@ -807,7 +809,7 @@ void App::RunEmulator() {
 
     settings.video.fullScreen.Observe([&](bool fullScreen) {
         devlog::info<grp::base>("{} full screen mode", (fullScreen ? "Entering" : "Leaving"));
-        SDL_SetWindowFullscreen(screen.window, fullScreen);
+        SDL_SetWindowFullscreen(screen.window, arcadia_tv::active() || fullScreen);
         SDL_SyncWindow(screen.window);
     });
 
@@ -878,7 +880,7 @@ void App::RunEmulator() {
 
     settings.video.fullScreen.ObserveAndNotify([&](bool fullScreen) {
         devlog::info<grp::base>("{} full screen mode", (fullScreen ? "Entering" : "Leaving"));
-        SDL_SetWindowFullscreen(screen.window, fullScreen);
+        SDL_SetWindowFullscreen(screen.window, arcadia_tv::active() || fullScreen);
         m_displayService.ApplyFullscreenMode();
     });
 
@@ -1460,7 +1462,7 @@ void App::RunEmulator() {
         int forcedScreenScale = 1;
 
         // Configure video sync
-        const bool fullScreen = settings.video.fullScreen;
+        const bool fullScreen = arcadia_tv::active() || settings.video.fullScreen;
         const bool videoSync =
             //! vdp.GetRenderer().IsHardwareRenderer() && // TODO: fix video sync with hardware renderers
             (fullScreen ? settings.video.syncInFullscreenMode : settings.video.syncInWindowedMode);
@@ -1636,7 +1638,12 @@ void App::RunEmulator() {
             gameplayMenuItem = std::clamp(gameplayMenuItem + dy, 0, gameplayMenuFooter);
         };
 
-                // Process SDL events
+        if (arcadia_tv::take_pause(!power_on_active() && (gameplayMenuOpen || !waitForPadRelease)) &&
+            !gameplayMenuOpen && !m_settingsOpenedFromGameMenu) {
+            openGameplayMenu();
+        }
+
+        // Process SDL events
         SDL_Event evt{};
         while (SDL_PollEvent(&evt)) {
             if (power_on_active() &&

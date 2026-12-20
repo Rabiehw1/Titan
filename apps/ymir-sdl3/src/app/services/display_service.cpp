@@ -1,4 +1,6 @@
+// Titan contributors modified this file on 2026-12-20 for Arcadia TV.
 #include "display_service.hpp"
+#include "../arcadia_tv.h"
 
 #include <app/imgui_data.hpp>
 #include <app/profile.hpp>
@@ -308,7 +310,7 @@ void DisplayService::ApplyFullscreenMode() const {
     SDL_DisplayID displayID = m_context.GetSelectedDisplay();
     const auto &settings = m_settings;
     const auto &mode = settings.video.fullScreenMode;
-    const bool borderless = settings.video.borderlessFullScreen;
+    const bool borderless = arcadia_tv::active() || settings.video.borderlessFullScreen;
     SDL_DisplayMode closest;
     if (!borderless && !mode.IsValid()) {
         // Use desktop resolution
@@ -334,7 +336,7 @@ void DisplayService::ApplyFullscreenMode() const {
 
 void DisplayService::PersistWindowGeometry() {
     const auto &settings = m_settings;
-    if (settings.gui.rememberWindowGeometry && !settings.video.fullScreen) {
+    if (!arcadia_tv::active() && settings.gui.rememberWindowGeometry && !settings.video.fullScreen) {
         int wx, wy, ww, wh;
         const bool posOK = SDL_GetWindowPosition(m_context.screen.window, &wx, &wy);
         const bool sizeOK = SDL_GetWindowSize(m_context.screen.window, &ww, &wh);
