@@ -104,10 +104,10 @@ jobs:
       fail-fast: false
       matrix:
         variant:
-          - name: x86-64 AVX2
-            asset: windows-x86_64-avx2
-            triplet: x64-win-llvm-avx2-static-md
-            avx2: "ON"
+          - name: x86-64
+            asset: windows-x86_64
+            triplet: x64-win-llvm-static-md
+            avx2: "OFF"
     env:
       VERSION: 0.0.0-${{ needs.firmware.outputs.branch }}
       ASSET: ${{ matrix.variant.asset }}
