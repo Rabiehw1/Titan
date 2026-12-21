@@ -16,7 +16,7 @@ bool AudioSystem::Init(int sampleRate, SDL_AudioFormat format, int channels, uin
     }
 
     SDL_AudioSpec audioSpec{};
-    audioSpec.freq = sampleRate;
+    audioSpec.freq = tv5::enabled() ? 48000 : sampleRate;
     audioSpec.format = format;
     audioSpec.channels = channels;
     m_audioStream = SDL_OpenAudioDeviceStream(
@@ -28,7 +28,11 @@ bool AudioSystem::Init(int sampleRate, SDL_AudioFormat format, int channels, uin
     if (m_audioStream == nullptr) {
         return false;
     }
-    if (!tv5::capture(m_audioStream)) {
+    // The dummy output follows the requested hardware format. Keep the
+    // Saturn mixer at 44.1 kHz and let SDL resample before the postmix tap.
+    audioSpec.freq = sampleRate;
+    if ((tv5::enabled() && !SDL_SetAudioStreamFormat(m_audioStream, &audioSpec, nullptr)) ||
+        !tv5::capture(m_audioStream)) {
         SDL_DestroyAudioStream(m_audioStream);
         m_audioStream = nullptr;
         return false;
