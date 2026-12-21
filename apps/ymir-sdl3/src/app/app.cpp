@@ -79,6 +79,7 @@
 // Titan contributors modified this file on 2026-12-20 for Arcadia TV.
 #include "app.hpp"
 #include "arcadia_tv.h"
+#include "../private_tv/sdl3_tv.h"
 #include "../power-on.h"
 #include "session.hpp"
 
@@ -604,6 +605,7 @@ void App::RunEmulator() {
     // ---------------------------------
     // Initialize SDL subsystems
 
+    if (!tv5::setup_sdl()) return;
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD | SDL_INIT_EVENTS)) {
         ShowStartupFailure("Failed to initialize SDL: {}", SDL_GetError());
         return;
@@ -794,6 +796,10 @@ void App::RunEmulator() {
 #endif
     }
 
+    if (tv5::enabled()) {
+        SDL_SetBooleanProperty(windowProps, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, false);
+        SDL_SetBooleanProperty(windowProps, SDL_PROP_WINDOW_CREATE_BORDERLESS_BOOLEAN, true);
+    }
     screen.window = SDL_CreateWindowWithProperties(windowProps);
     if (screen.window == nullptr) {
         ShowStartupFailure("Failed to create window: {}", SDL_GetError());
@@ -809,7 +815,7 @@ void App::RunEmulator() {
 
     settings.video.fullScreen.Observe([&](bool fullScreen) {
         devlog::info<grp::base>("{} full screen mode", (fullScreen ? "Entering" : "Leaving"));
-        SDL_SetWindowFullscreen(screen.window, arcadia_tv::active() || fullScreen);
+        if (!tv5::enabled()) SDL_SetWindowFullscreen(screen.window, arcadia_tv::active() || fullScreen);
         SDL_SyncWindow(screen.window);
     });
 
@@ -880,7 +886,7 @@ void App::RunEmulator() {
 
     settings.video.fullScreen.ObserveAndNotify([&](bool fullScreen) {
         devlog::info<grp::base>("{} full screen mode", (fullScreen ? "Entering" : "Leaving"));
-        SDL_SetWindowFullscreen(screen.window, arcadia_tv::active() || fullScreen);
+        if (!tv5::enabled()) SDL_SetWindowFullscreen(screen.window, arcadia_tv::active() || fullScreen);
         m_displayService.ApplyFullscreenMode();
     });
 
@@ -1340,7 +1346,8 @@ void App::RunEmulator() {
     m_screenshotService.Start(m_context);
     ScopeGuard sgStopScreenshotThread{[&] { m_screenshotService.Stop(); }};
 
-    SDL_ShowWindow(screen.window);
+    if (!tv5::window(screen.window)) return;
+    if (!tv5::enabled()) SDL_ShowWindow(screen.window);
 
     m_romService.ReloadSDLGameControllerDatabases(false);
 
@@ -1645,7 +1652,9 @@ void App::RunEmulator() {
 
         // Process SDL events
         SDL_Event evt{};
+        if (!tv5::window(screen.window)) break;
         while (SDL_PollEvent(&evt)) {
+            if (tv5::reject(evt)) continue;
             if (power_on_active() &&
                 (evt.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || evt.type == SDL_EVENT_GAMEPAD_BUTTON_UP ||
                  evt.type == SDL_EVENT_GAMEPAD_AXIS_MOTION || evt.type == SDL_EVENT_KEY_DOWN ||
@@ -1938,7 +1947,7 @@ void App::RunEmulator() {
                 break;
 
             case SDL_EVENT_WINDOW_FOCUS_GAINED:
-                if (settings.general.pauseWhenUnfocused) {
+                if (!tv5::enabled() && settings.general.pauseWhenUnfocused) {
                     if (m_context.paused && pausedByLostFocus) {
                         m_context.EnqueueEvent(events::emu::SetPaused(false));
                     }
@@ -1946,7 +1955,7 @@ void App::RunEmulator() {
                 }
                 break;
             case SDL_EVENT_WINDOW_FOCUS_LOST:
-                if (settings.general.pauseWhenUnfocused) {
+                if (!tv5::enabled() && settings.general.pauseWhenUnfocused) {
                     if (!m_context.paused) {
                         pausedByLostFocus = true;
                         m_context.EnqueueEvent(events::emu::SetPaused(true));

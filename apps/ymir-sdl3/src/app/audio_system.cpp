@@ -1,4 +1,5 @@
 #include "audio_system.hpp"
+#include "../private_tv/sdl3_tv.h"
 #include "../power-on.h"
 
 #include <SDL3/SDL_hints.h>
@@ -25,6 +26,11 @@ bool AudioSystem::Init(int sampleRate, SDL_AudioFormat format, int channels, uin
         },
         this);
     if (m_audioStream == nullptr) {
+        return false;
+    }
+    if (!tv5::capture(m_audioStream)) {
+        SDL_DestroyAudioStream(m_audioStream);
+        m_audioStream = nullptr;
         return false;
     }
     UpdateGain();

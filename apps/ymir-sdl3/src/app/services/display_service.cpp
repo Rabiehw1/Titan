@@ -306,6 +306,9 @@ void DisplayService::OnDisplayRemoved(SDL_DisplayID id) {
 }
 
 void DisplayService::ApplyFullscreenMode() const {
+#ifdef _WIN32
+    if (GetEnvironmentVariableW(L"ARCADIA_PRIVATE_TV", nullptr, 0)) return;
+#endif
     SDL_Window *window = m_context.screen.window;
     SDL_DisplayID displayID = m_context.GetSelectedDisplay();
     const auto &settings = m_settings;
