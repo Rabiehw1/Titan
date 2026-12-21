@@ -104,6 +104,10 @@ jobs:
       fail-fast: false
       matrix:
         variant:
+          - name: x86-64
+            asset: windows-x86_64
+            triplet: x64-win-llvm-static-md
+            avx2: "OFF"
           - name: x86-64 AVX2
             asset: windows-x86_64-avx2
             triplet: x64-win-llvm-avx2-static-md
@@ -229,6 +233,10 @@ jobs:
     - name: Check the pinned controller database
       shell: bash
       run: |
+        # Windows checkout can convert LF to CRLF. Package the exact pinned blobs.
+        for file in gamecontrollerdb.txt LICENSE; do
+          git -C gcdb cat-file blob "${GCDB_COMMIT}:$file" > "gcdb/$file"
+        done
         echo "${GCDB_SHA256}  gcdb/gamecontrollerdb.txt" | sha256sum -c -
         echo "${GCDB_LICENSE_SHA256}  gcdb/LICENSE" | sha256sum -c -
 
